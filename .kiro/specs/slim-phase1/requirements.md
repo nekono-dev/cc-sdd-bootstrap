@@ -56,9 +56,9 @@ cc-sdd-bootstrap が導入先の CLAUDE.md・AGENTS.md に書き足す「運用�
 #### Acceptance Criteria
 1. When 導入済みのリポジトリで更新コマンドが実行されたとき、the 導入コマンド shall Claude Code と Codex の両方のフックの登録から、feasibility の関門の項目だけを外す。
 2. When 更新コマンドが実行されたとき、the 導入コマンド shall 以前に配置した feasibility の関門の配置物を取り除く。
-3. When 更新コマンドが実行されたとき、the 導入コマンド shall CLAUDE.md・AGENTS.md の運用の区画を新しい文章に書き換える。
+3. When 更新コマンドが配置物の区画の文章を新しくしたとき、the 導入先のフック shall 次の入力で CLAUDE.md・AGENTS.md の運用の区画だけを新しい本文に書き換える。
 4. While 導入先に利用者が書いた他のフックの登録があるとき、the 導入コマンド shall それらを変更しない。
-5. When 更新が完了したとき、the 導入コマンド shall 外した登録と取り除いた配置物を利用者に表示する。
+5. When 更新が完了したとき、the 導入コマンド shall 更新した設定ファイルと取り除いた配置物を利用者に表示する。
 6. If 導入先に feasibility の関門の項目が無いとき、then the 導入コマンド shall エラーにせず、残りの更新を続ける。
 
 ### Requirement 6: 撤去後の整合
