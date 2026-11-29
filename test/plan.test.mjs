@@ -150,7 +150,7 @@ test("両ツールの運用区画を配置し、同じ内容なら再配置し�
   for (const section of sections) {
     assert.match(section.content, /^<!-- cc-sdd-bootstrap:begin.* -->\n/);
     assert.match(section.content, /<!-- cc-sdd-bootstrap:end -->\n$/);
-    assert.match(section.content, /この区画は cc-sdd-bootstrap の導入のたびに書き足される/);
+    assert.match(section.content, /This section is written by cc-sdd-bootstrap installs/);
     assert.equal((section.content.match(/<!-- cc-sdd-bootstrap:begin/g) ?? []).length, 1);
     assert.equal((section.content.match(/<!-- cc-sdd-bootstrap:end/g) ?? []).length, 1);
   }

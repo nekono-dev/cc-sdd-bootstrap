@@ -243,7 +243,7 @@ test("定義のファイルに差分が無く設定の変更で新しい知ら�
   assert.match(changed.stdout, novel);
 });
 
-test("一時の git リポジトリで init すると承認の記録が 13 件書かれ、uninstall で取り除かれる", (t) => {
+test("一時の git リポジトリで init すると承認の記録が 12 件書かれ、uninstall で取り除かれる", (t) => {
   const root = temporary(t);
   const initialized = runOrSkip(t, root, ["init"]);
   if (!initialized) return;
@@ -253,7 +253,7 @@ test("一時の git リポジトリで init すると承認の記録が 13 件�
 
   const config = path.join(isolationOf(root).codexHome, "config.toml");
   const written = fs.readFileSync(config, "utf8");
-  assert.equal((written.match(/trusted_hash/g) ?? []).length, 13);
+  assert.equal((written.match(/trusted_hash/g) ?? []).length, 12);
   for (const name of ["codex-trust.mjs", "codex-trust-rules.mjs"]) {
     assert.ok(fs.existsSync(path.join(root, ".agent-hooks/cc-sdd-bootstrap", name)), `${name} が導入先に写されていません`);
   }
@@ -265,4 +265,143 @@ test("一時の git リポジトリで init すると承認の記録が 13 件�
   assert.equal((fs.readFileSync(config, "utf8").match(/trusted_hash/g) ?? []).length, 0);
   const hooks = path.join(root, ".codex/hooks.json");
   assert.ok(!fs.existsSync(hooks) || !fs.readFileSync(hooks, "utf8").includes(".agent-hooks/cc-sdd-bootstrap/"));
+});
+
+// ---- 古い導入先への更新（feasibility の撤去。要件 5.1〜5.6） ----
+
+const SECTION_BEGIN = "<!-- cc-sdd-bootstrap:begin（この区画は cc-sdd の導入のたびに書き足される。編集しない） -->";
+const SECTION_END = "<!-- cc-sdd-bootstrap:end -->";
+const OLD_SECTION_BODY = "古い区画: feasibility の関門と記録を案内する。";
+const FEASIBILITY_FILES = [
+  ".agent-hooks/cc-sdd-bootstrap/feasibility-gate.mjs",
+  ".agent-hooks/cc-sdd-bootstrap/feasibility-gate-rules.mjs",
+];
+const FEASIBILITY_COMMAND_MARK = "/.agent-hooks/cc-sdd-bootstrap/feasibility-gate.mjs";
+const USER_HOOK = "echo user-hook";
+
+/** 撤去前の feasibility の登録（UserPromptSubmit・両ツール）。形は撤去前の catalog と同じ */
+const feasibilityHook = {
+  claude: `node "$CLAUDE_PROJECT_DIR/.agent-hooks/cc-sdd-bootstrap/feasibility-gate.mjs" user-prompt-submit --tool claude`,
+  codex: `node "$(git rev-parse --show-toplevel)/.agent-hooks/cc-sdd-bootstrap/feasibility-gate.mjs" user-prompt-submit --tool codex`,
+};
+
+/** 設定の JSON に含まれる全てのフックの command */
+function hookCommands(file) {
+  const hooks = readJson(file).hooks ?? {};
+  return Object.values(hooks).flat().flatMap((group) => group.hooks ?? []).map((hook) => hook.command ?? "");
+}
+
+/** 旧い導入の状態を作る。init 済みの導入先に、feasibility の登録・配置物・旧い区画・利用者のフックを書き足す */
+function stageStaleInstall(root) {
+  const claudeSettings = path.join(root, ".claude/settings.json");
+  const codexHooks = path.join(root, ".codex/hooks.json");
+  for (const [file, command] of [[claudeSettings, feasibilityHook.claude], [codexHooks, feasibilityHook.codex]]) {
+    const hooks = readJson(file);
+    hooks.hooks.UserPromptSubmit.push({ hooks: [{ type: "command", command, timeout: 10 }] });
+    hooks.hooks.UserPromptSubmit.push({ hooks: [{ type: "command", command: USER_HOOK, timeout: 10 }] });
+    fs.writeFileSync(file, `${JSON.stringify(hooks, null, 2)}\n`);
+  }
+  for (const file of FEASIBILITY_FILES) fs.writeFileSync(path.join(root, file), "console.log(\"旧い配置物\");\n");
+  fs.writeFileSync(path.join(root, "CLAUDE.md"), `# 標準の Claude 文書\n\n${SECTION_BEGIN}\n\n${OLD_SECTION_BODY}\n\n${SECTION_END}\n`);
+  fs.writeFileSync(path.join(root, "AGENTS.md"), `# 標準の Codex 文書\n\n${SECTION_BEGIN}\n\n${OLD_SECTION_BODY}\n\n${SECTION_END}\n`);
+  // 区画の書き換えは導入済みの状態（状態ファイル）があるときだけ行われるため、導入済みの印を置く
+  fs.mkdirSync(path.join(root, ".cache"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".cache/cc-sdd-install.state.json"), `${JSON.stringify({ format: 2, version: "3.1.0", lang: "ja", files: [] })}\n`);
+}
+
+/** 次の入力時のフック（user-prompt-submit）を動かす。区画の書き換えはこのフックが行う */
+function runPromptHook(root, tool) {
+  return spawnSync(process.execPath, [path.join(root, ".agent-hooks/cc-sdd-bootstrap/install-cc-sdd.mjs"), "user-prompt-submit", "--tool", tool], {
+    cwd: root,
+    encoding: "utf8",
+    input: JSON.stringify({ prompt: "確認" }),
+    env: isolationOf(root).env,
+  });
+}
+
+/** 出力の中で、指定の書き出しで始まる行（無ければ空文字） */
+const lineStarting = (text, prefix) => text.split("\n").find((line) => line.startsWith(prefix)) ?? "";
+
+test("旧い導入先に update を適用すると、feasibility の登録と配置物が外れ、利用者のフックが残り、外したものが表示される", (t) => {
+  const root = temporary(t);
+  const initialized = runOrSkip(t, root, ["init"]);
+  if (!initialized) return;
+  assert.equal(initialized.status, 0, initialized.stderr);
+  stageStaleInstall(root);
+
+  // 対照: 旧い状態が実際に作られている（登録が 2 件・配置物・旧い区画がある）。無いまま通らないように確かめる
+  const claudeSettings = path.join(root, ".claude/settings.json");
+  const codexHooks = path.join(root, ".codex/hooks.json");
+  assert.equal(hookCommands(claudeSettings).filter((command) => command.includes(FEASIBILITY_COMMAND_MARK)).length, 1);
+  assert.equal(hookCommands(codexHooks).filter((command) => command.includes(FEASIBILITY_COMMAND_MARK)).length, 1);
+  for (const file of FEASIBILITY_FILES) assert.ok(fs.existsSync(path.join(root, file)), `${file} がありません`);
+  assert.ok(fs.readFileSync(path.join(root, "CLAUDE.md"), "utf8").includes(OLD_SECTION_BODY));
+
+  const updated = runOrSkip(t, root, ["update"]);
+  if (!updated) return;
+  assert.equal(updated.status, 0, updated.stderr);
+
+  // 登録: feasibility の項目だけが外れ、利用者のフックは両ツールで残る
+  for (const file of [claudeSettings, codexHooks]) {
+    const commands = hookCommands(file);
+    assert.equal(commands.filter((command) => command.includes(FEASIBILITY_COMMAND_MARK)).length, 0, file);
+    assert.ok(commands.includes(USER_HOOK), `${path.relative(root, file)} の利用者のフックが残っていません`);
+  }
+  assert.equal(readJson(claudeSettings).hooks.UserPromptSubmit.some((group) => group.hooks?.some((hook) => hook.command === USER_HOOK)), true);
+
+  // 配置物: 2 つとも削除され、削除の行に道筋が出る。登録の変更は更新の行（両ツールの設定）に出る
+  for (const file of FEASIBILITY_FILES) assert.ok(!fs.existsSync(path.join(root, file)), `${file} が残っています`);
+  const deletedLine = lineStarting(updated.stdout, "削除: ");
+  for (const file of FEASIBILITY_FILES) assert.ok(deletedLine.includes(file), `削除の行に ${file} がありません: ${deletedLine}`);
+  const updatedLine = lineStarting(updated.stdout, "更新: ");
+  assert.ok(updatedLine.includes(".claude/settings.json") && updatedLine.includes(".codex/hooks.json"), updatedLine);
+
+  // 区画: update だけでは書き換わらない（対照）。次の入力時のフックが新しい本文へ書き換える
+  assert.ok(fs.readFileSync(path.join(root, "CLAUDE.md"), "utf8").includes(OLD_SECTION_BODY));
+  for (const tool of ["claude", "codex"]) {
+    const hooked = runPromptHook(root, tool);
+    if (hooked.error) {
+      t.skip(`子プロセスを起動できません: ${hooked.error.code}`);
+      return;
+    }
+    assert.equal(hooked.status, 0, hooked.stderr);
+  }
+  const expected = {
+    "CLAUDE.md": fs.readFileSync(path.join(root, ".agent-hooks/cc-sdd-bootstrap/agent-section-claude.md"), "utf8"),
+    "AGENTS.md": fs.readFileSync(path.join(root, ".agent-hooks/cc-sdd-bootstrap/agent-section-codex.md"), "utf8"),
+  };
+  for (const [doc, section] of Object.entries(expected)) {
+    const text = fs.readFileSync(path.join(root, doc), "utf8");
+    assert.ok(text.includes(section.trimEnd()), `${doc} の区画が新しい本文になっていません`);
+    assert.ok(!text.includes("feasibility"), `${doc} に feasibility が残っています`);
+    assert.ok(text.startsWith(doc === "CLAUDE.md" ? "# 標準の Claude 文書" : "# 標準の Codex 文書"), `${doc} の標準の部分が消えています`);
+    assert.equal(text.split(SECTION_BEGIN).length - 1, 1, `${doc} の開始の目印が 1 つではありません`);
+  }
+
+  // 再実行: 差分が無ければ変更は無い
+  const repeated = runOrSkip(t, root, ["update"]);
+  if (!repeated) return;
+  assert.equal(repeated.status, 0, repeated.stderr);
+  assert.match(repeated.stdout, /変更はありません/);
+});
+
+test("feasibility の項目が最初から無い導入先でも update は成功し、変更は無く、再実行しても同じ", (t) => {
+  const root = temporary(t);
+  const initialized = runOrSkip(t, root, ["init"]);
+  if (!initialized) return;
+  assert.equal(initialized.status, 0, initialized.stderr);
+  const claudeSettings = path.join(root, ".claude/settings.json");
+  const codexHooks = path.join(root, ".codex/hooks.json");
+  const before = [claudeSettings, codexHooks].map((file) => fs.readFileSync(file, "utf8"));
+  for (const file of [claudeSettings, codexHooks]) assert.equal(hookCommands(file).filter((command) => command.includes(FEASIBILITY_COMMAND_MARK)).length, 0);
+  for (const file of FEASIBILITY_FILES) assert.ok(!fs.existsSync(path.join(root, file)));
+
+  for (let pass = 0; pass < 2; pass += 1) {
+    const result = runOrSkip(t, root, ["update"]);
+    if (!result) return;
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /変更はありません/);
+    assert.doesNotMatch(result.stdout, /^削除: /m);
+  }
+  assert.deepEqual([claudeSettings, codexHooks].map((file) => fs.readFileSync(file, "utf8")), before);
 });
