@@ -250,7 +250,7 @@ function normalizeCommon(text) {
 // 比べるときは、この固定文の行をプレースホルダーに置き換えて行の位置を保つ（追記・位置の移動は不一致になる）
 const LAUNCH_LINE = {
   claude: "- Launch (Claude): pass the resolved name as `subagent_type`.",
-  codex: "- Launch (Codex): use `cc_sdd_implement` as `agent_type`, pass the resolved name as `model` and the effort as `reasoning_effort`.",
+  codex: "- Launch (Codex): use `cc_sdd_implement` as `agent_type`, pass the resolved name as `model` and the effort as `reasoning_effort`, and set `fork_turns` to `none`.",
 };
 const LAUNCH_PLACEHOLDER = "<LAUNCH_LINE>";
 
