@@ -109,3 +109,21 @@ branch-release-workflow のリポジトリで `/kiro-discovery` を実行して�
 | Codex の読み取り専用の子の表示 | 直接実装 codex-readonly-notice | 既知の制約の表示で実害は無い。失敗に見える文面だけを直す |
 
 - 2026-11-26: 上の分け方を決めた（利用者の指示）。install-freshness は版の記録とずれの案内までで、自動更新はしない。
+
+## 見直し: トークン消費の削減（2026-11-29）
+
+利用者の指示: 区画の文章が冗長で、標準の CLAUDE.md・AGENTS.md と重複し言語も揃わず、入力トークンを大きく消費する。feasibility-review の強い規制は、spec の作成段階で契約の枠を使い切らせる。仕組みが大きく複雑になり、cc-sdd 本来の動きを冗長にしている。全体のアーキテクチャを見直したい。
+
+2 段階に分ける（利用者の判断）。
+
+- **Phase 1（即効分）**: spec `slim-phase1`。運用の区画を英語・重複排除・最小化し（フックが効かない環境向けの重複説明も削る）、feasibility 機能（関門・記録・区画の文章・テスト・spec 文書）を撤去する。
+- **Phase 2（全体の見直し）**: Phase 1 の後に、別の `/kiro-discovery` で行う（brief は未作成）。利用者が捨てる候補にした部品は次の 2 つ。
+  - work-branch-flow（作業ブランチの強制と検証後の PR）: 捨てる候補。
+  - subagent-delegation 一式: **縮小**。cc-sdd 本来の動きに任せると子が指揮役と同じモデルになり、トークンの消費が大きい。役割表を、外部の提供元（Codex・Claude の別 CLI）が使えるときは積極的に使い、指揮役のトークンを減らす方向で見直す。
+  - kiro-gate・install-freshness は今のまま残す（利用者の選択なし）。
+
+- 2026-11-29: 上の分け方を決めた。Phase 1 の brief を書いた（`.kiro/specs/slim-phase1/brief.md`）。
+
+## Specs（見直しで追加）
+
+- [ ] slim-phase1 -- 運用の区画の英語化・重複排除・最小化と、feasibility 機能（feasibility-review）の撤去. Dependencies: installer-core, session-install
