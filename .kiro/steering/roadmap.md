@@ -130,5 +130,5 @@ branch-release-workflow のリポジトリで `/kiro-discovery` を実行して�
 - [x] slim-phase1 -- 運用の区画の英語化・重複排除・最小化と、feasibility 機能（feasibility-review）の撤去. Dependencies: installer-core, session-install
 - 2026-11-29: Phase 2 の discovery。利用者の判断: work-branch-flow は全部撤去。subagent-delegation は「固定の（静的な）エージェント定義と別提供元の入口（delegate.mjs）だけ」残し、子のモデルを拒否するフック・動的な生成・設定の上限・`--resolve-model` は撤去。外部の使い方は「調査・レビュー・デバッグを外部、実装は安い自社モデル」。codex-trust は残す（残るフックの承認にも要るため）。brief: `.kiro/specs/slim-phase2/brief.md`。
 
-- [ ] slim-phase2 -- work-branch-flow の撤去と、subagent-delegation の縮小（静的な定義・別提供元の入口だけを残す）. Dependencies: slim-phase1
+- [x] slim-phase2 -- work-branch-flow の撤去と、subagent-delegation の縮小（静的な定義・別提供元の入口だけを残す）. Dependencies: slim-phase1
 - 2026-11-29: slim-phase2 の実装（タスク 1.1〜5.1）を作業ブランチで進めた。作業ブランチの関門・子のモデルの拒否・動的な定義の生成・設定 `workflow`・`subagents` を撤去し、静的な定義（Claude 用 4・Codex 用 1）と固定の入口 `delegate.mjs` に縮めた。区画は 11 行。

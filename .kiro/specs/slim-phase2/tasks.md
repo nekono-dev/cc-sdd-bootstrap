@@ -68,7 +68,7 @@
   - _Depends: 5.1_
   - _Requirements: 7.5, 8.2, 8.4_
 
-- [ ] 6.2 work-branch-flow の spec 文書を削除する（最後に行う）
+- [x] 6.2 work-branch-flow の spec 文書を削除する（最後に行う）
   - `.kiro/specs/work-branch-flow/` 一式を削除する（`subagent-delegation` の文書は過去の記録として残す）。削除後に全体のテストを再度通す。
   - 完了の状態: spec ディレクトリに work-branch-flow が無く、テストが成功する。
   - _Requirements: 1.4, 8.2_
