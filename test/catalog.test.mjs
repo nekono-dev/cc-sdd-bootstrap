@@ -179,16 +179,15 @@ test("work-branch-gate の登録・配置物・package.json の配布範囲が�
   }
 });
 
-test("feasibility-gate の登録（両ツールの UserPromptSubmit）・配るファイル・package.json の配布範囲が一致する", () => {
+test("feasibility のフック登録・配るファイル・package.json の配布範囲のいずれにも無い（4.1・4.3・4.4）", () => {
   for (const tool of ["claude", "codex"]) {
     const gate = catalog.hooks.filter((hook) => hook.script === "feasibility-gate.mjs" && hook.tools.includes(tool));
-    assert.deepEqual(gate.map((hook) => hook.event), ["UserPromptSubmit"], tool);
-    assert.deepEqual(gate[0].args, ["user-prompt-submit", "--tool", tool], tool);
+    assert.deepEqual(gate, [], tool);
   }
   for (const name of ["feasibility-gate.mjs", "feasibility-gate-rules.mjs"]) {
     const file = `${DEPLOY_DIR}/${name}`;
-    assert.ok(catalog.files.some((entry) => entry.path === file), file);
-    assert.ok(pkg.files.includes(file), file);
+    assert.equal(catalog.files.some((entry) => entry.path === file), false, file);
+    assert.equal(pkg.files.includes(file), false, file);
   }
 });
 
