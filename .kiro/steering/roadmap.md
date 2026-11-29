@@ -127,4 +127,4 @@ branch-release-workflow のリポジトリで `/kiro-discovery` を実行して�
 
 ## Specs（見直しで追加）
 
-- [ ] slim-phase1 -- 運用の区画の英語化・重複排除・最小化と、feasibility 機能（feasibility-review）の撤去. Dependencies: installer-core, session-install
+- [x] slim-phase1 -- 運用の区画の英語化・重複排除・最小化と、feasibility 機能（feasibility-review）の撤去. Dependencies: installer-core, session-install
