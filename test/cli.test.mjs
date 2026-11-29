@@ -447,7 +447,7 @@ test("init の区画を導入側の置き換えに通すと、両文書に新し
     assert.equal(rules.validateSectionText(sections[tool]), null, tool);
     const written = rules.replaceSection(doc, sections[tool]);
     assert.ok(written.startsWith("利用者の文書"), tool);
-    for (const phrase of [".kiro/steering/", "SKILL.md", "--resolve-model"]) assert.ok(written.includes(phrase), `${tool}: ${phrase}`);
+    for (const phrase of [".kiro/steering/", "SKILL.md", "--role"]) assert.ok(written.includes(phrase), `${tool}: ${phrase}`);
     assert.doesNotMatch(written, /brw|branch-release-workflow|feasibility|workflow\.prAfterValidate/, tool);
   }
 });
