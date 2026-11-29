@@ -29,7 +29,6 @@ npx github:nekono-dev/cc-sdd-bootstrap uninstall
 --cc-sdd-version <値>   cc-sdd の版
 --lang <値>             cc-sdd の言語（例: ja、en、pt-BR）
 --codex yes|no           Codex を使うか
---model <役割>=<モデル>  役割ごとのモデル（繰り返し指定可能）
 --keep-templates yes|no  設定の雛形を保持するか
 --force                 内容が変更された共通ファイルも置き換える
 --help                  使い方を表示する
@@ -37,7 +36,7 @@ npx github:nekono-dev/cc-sdd-bootstrap uninstall
 
 設定オプション（`--cc-sdd-version`、`--lang`、`--codex`、`--model`、`--keep-templates`）は `init` と `update` でだけ使えます。`--force` と `--help` は3つの操作で使えます。
 
-設定は `.cc-sdd-bootstrap.json` に保存されます。初めて `init` を端末から実行するときは、引数で指定していない設定項目を尋ねます。役割ごとのモデル一覧は空のままでも質問しません。入力と出力が端末につながっていない場合は、未指定の項目を既定値で補います。`update` は既存の設定に引数で指定した値を重ねて使い、質問はしません。`uninstall` も質問しません。
+設定は `.cc-sdd-bootstrap.json` に保存されます。初めて `init` を端末から実行するときは、引数で指定していない設定項目を尋ねます。入力と出力が端末につながっていない場合は、未指定の項目を既定値で補います。`update` は既存の設定に引数で指定した値を重ねて使い、質問はしません。`uninstall` も質問しません。
 
 保存した cc-sdd の版と言語は、セッション開始のたびに cc-sdd の導入物を揃えるときに使われます。導入物がすでに揃っていれば入れ直しを省きます。Codex の利用設定と役割ごとのモデルは現時点では保存だけで、後続の機能で反映する予定です。
 
@@ -45,7 +44,7 @@ npx github:nekono-dev/cc-sdd-bootstrap uninstall
 
 ## 配置されるもの
 
-- `.cc-sdd-bootstrap.json`: cc-sdd の版・言語、Codex の利用、役割ごとのモデル設定。
+- `.cc-sdd-bootstrap.json`: cc-sdd の版・言語、Codex の利用。
 - `.agent-hooks/cc-sdd-bootstrap/`: フックから使うスクリプト。`installed.json` は配置内容と版の記録です。`freshness.mjs` と `freshness-rules.mjs` は、セッション開始時に導入の鮮度を確かめるスクリプトです。
 - `.agent-hooks/cc-sdd-bootstrap/install-record.json`: 導入の記録。導入・更新のたびに作られ、配布元の版と配置物の指紋が書かれます。詳しくは下の「導入の記録と鮮度の案内」を見てください。
 - `.claude/settings.json`: セッション開始時と入力時に動くフックの登録。
