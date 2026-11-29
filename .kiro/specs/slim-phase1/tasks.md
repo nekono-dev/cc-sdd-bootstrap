@@ -53,7 +53,7 @@
   - 完了の状態: テストが全て成功し、自己適用後の区画・登録が確認できている。
   - _Requirements: 6.1, 6.3_
 
-- [ ] 6.2 feasibility の spec 文書を削除する（最後に行う）
+- [x] 6.2 feasibility の spec 文書を削除する（最後に行う）
   - `feasibility-review` の spec 一式と、各 spec の `feasibility.md`（この spec のものを含む）を削除する。
   - 削除後に、全体のテストを再度通す。
   - 完了の状態: spec ディレクトリに feasibility の文書が無く、テストが成功する。
