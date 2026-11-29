@@ -6,6 +6,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { parseArgs, buildUsage, runCli, formatSuccess, formatAbort, formatApplyFailure } from "../lib/cli.mjs";
 import { configFields } from "../lib/config-schema.mjs";
+import { catalog } from "../lib/catalog.mjs";
 
 /**
  * 一時の CODEX_HOME と HOME を作る。利用者の実際の ~/.codex を読み書きしないための分離。
@@ -139,6 +140,16 @@ test("導入成功は変更一覧と通知を日本語で表示する", () => {
   assert.match(output, /未承認.*AGENTS\.md/);
 });
 
+test("古い設定キーの案内を update の表示に出し、変更が無いときも出す", () => {
+  const notice = { code: "OBSOLETE_CONFIG_KEYS", keys: ["workflow", "subagents"] };
+  const text = "不要になった設定のキーが残っています: workflow・subagents。値は使われません。不要なら .cc-sdd-bootstrap.json から削除してください。";
+  const changed = formatSuccess("update", { changes: [{ kind: "write", path: ".codex/hooks.json", created: false }], notices: [notice] });
+  assert.ok(changed.includes(text), changed);
+  const unchanged = formatSuccess("update", { changes: [], notices: [notice] });
+  assert.ok(unchanged.includes(text), unchanged);
+  assert.ok(!formatSuccess("update", { changes: [{ kind: "write", path: ".codex/hooks.json", created: false }], notices: [] }).includes("不要になった設定のキー"));
+});
+
 test("update の成功にも Codex の承認・worktree 案内を表示する", () => {
   const output = formatSuccess("update", { changes: [{ kind: "write", path: ".codex/hooks.json", created: false }], notices: [] });
   for (const text of ["対話", "codex exec", "worktree", "本体の checkout", "node .agent-hooks/cc-sdd-bootstrap/install-cc-sdd.mjs", "AGENTS.md"]) assert.ok(output.includes(text), text);
@@ -189,14 +200,16 @@ test("途中失敗は失敗・済み・未処理・再実行する操作を表�
 
 /** config.toml の承認の記録の数（trusted_hash の行の数） */
 const recordCount = (text) => (text.match(/trusted_hash/g) ?? []).length;
+// 承認の記録の期待値はカタログの Codex 向けの登録数（1 件ずつ書かれる）
+const CODEX_RECORDS = catalog.hooks.filter((hook) => hook.tools.includes("codex")).length;
 
-test("init は自分のフック 13 件の承認の記録を書き、信頼の案内を出さない", async (t) => {
+test("init は自分のフックの承認の記録をカタログの件数だけ書き、信頼の案内を出さない", async (t) => {
   const root = temporary(t);
   const iso = codexIsolation(t);
   const streams = io(root, iso);
   assert.equal(await runCli(["init"], streams.value), 0);
   const config = fs.readFileSync(path.join(iso.codexHome, "config.toml"), "utf8");
-  assert.equal(recordCount(config), 13);
+  assert.equal(recordCount(config), CODEX_RECORDS);
   const output = streams.output().stdout;
   assert.ok(output.includes(TRUST_WRITTEN), output);
   assert.ok(!output.includes(TRUST_NOTE), output);
@@ -237,8 +250,9 @@ test("codex.trustHooks が false のとき、update と uninstall は config.tom
   // 記録が無い状態から始め、false のときに作られないことを確かめる
   fs.rmSync(config, { force: true });
   const current = JSON.parse(fs.readFileSync(settingFile, "utf8"));
-  // 計画に変更を作る（子の上限を下げると上の系統の定義が消える）ため、update の成功の表示を通る
-  fs.writeFileSync(settingFile, `${JSON.stringify({ ...current, codex: { trustHooks: false }, subagents: { maxModel: { claude: "sonnet" } } }, null, 2)}\n`);
+  // 計画に変更を作るため、配置物を 1 つ消しておく（静的な定義は設定の上限では変わらない）。update が写し直す
+  fs.writeFileSync(settingFile, `${JSON.stringify({ ...current, codex: { trustHooks: false } }, null, 2)}\n`);
+  fs.rmSync(path.join(root, ".agent-hooks/cc-sdd-bootstrap/delegate.mjs"), { force: true });
 
   const updated = io(root, iso);
   assert.equal(await runCli(["update"], updated.value), 0);
@@ -316,7 +330,7 @@ async function primeRecords(root, iso) {
   assert.equal(await runCli(["init"], io(root, iso).value), 0);
   assert.equal(await runCli(["update"], io(root, iso).value), 0);
   const config = path.join(iso.codexHome, "config.toml");
-  assert.equal(recordCount(fs.readFileSync(config, "utf8")), 13);
+  assert.equal(recordCount(fs.readFileSync(config, "utf8")), CODEX_RECORDS);
   return config;
 }
 
@@ -339,10 +353,10 @@ test("worktree の uninstall は承認の記録を外さず理由を出し、本
   const iso = codexIsolation(t);
   const config = path.join(iso.codexHome, "config.toml");
 
-  // 本体で init（記録 13 件）し、commit してから worktree を作る
+  // 本体で init（記録はカタログの件数）し、commit してから worktree を作る
   const initialized = io(main, iso);
   assert.equal(await runCli(["init"], initialized.value), 0, initialized.output().stderr);
-  assert.equal(recordCount(fs.readFileSync(config, "utf8")), 13);
+  assert.equal(recordCount(fs.readFileSync(config, "utf8")), CODEX_RECORDS);
   gitRun(main, ["add", "-A"]);
   gitRun(main, ["commit", "-q", "-m", "導入"]);
   const wt = path.join(base, "wt");
@@ -403,9 +417,8 @@ test("適用の途中で失敗した update は終了コード 1 で、既存の
   const before = staleHashes(current);
   assert.notEqual(before, current);
   fs.writeFileSync(config, before);
-  // 変更を作る（子の上限を下げると上の系統の定義が消える）。その適用を読み取り専用の置き場で失敗させる
-  const settingFile = path.join(root, ".cc-sdd-bootstrap.json");
-  fs.writeFileSync(settingFile, `${JSON.stringify({ ...JSON.parse(fs.readFileSync(settingFile, "utf8")), subagents: { maxModel: { claude: "sonnet" } } }, null, 2)}\n`);
+  // 変更を作る（定義のファイルを 1 つ消し、update が写し直す）。その適用を読み取り専用の置き場で失敗させる
+  fs.rmSync(path.join(root, ".claude/agents/cc-sdd-implement-haiku.md"), { force: true });
   const blocked = path.join(root, ".claude/agents");
   fs.chmodSync(blocked, 0o555);
   try {
@@ -419,7 +432,7 @@ test("適用の途中で失敗した update は終了コード 1 で、既存の
   }
 });
 
-test("init の区画を導入側の置き換えに通すと、CLAUDE.md と AGENTS.md に work-branch-flow の区画が入る（6.1・6.4・6.5）", async (t) => {
+test("init の区画を導入側の置き換えに通すと、両文書に新しい 3 つの節の内容が入り、feasibility・作業ブランチの内容は入らない（1.1・2.2・4.2）", async (t) => {
   const root = temporary(t);
   const iso = codexIsolation(t);
   assert.equal(await runCli(["init"], io(root, iso).value), 0);
@@ -434,31 +447,7 @@ test("init の区画を導入側の置き換えに通すと、CLAUDE.md と AGEN
     assert.equal(rules.validateSectionText(sections[tool]), null, tool);
     const written = rules.replaceSection(doc, sections[tool]);
     assert.ok(written.startsWith("利用者の文書"), tool);
-    assert.ok(written.includes("新機能追加系の作業"), tool);
-    assert.ok(written.includes("workflow.prAfterValidate"), tool);
-    assert.ok(written.includes("別の仕組み"), tool);
-    assert.doesNotMatch(written, /brw|branch-release-workflow/, tool);
-  }
-});
-
-test("init の区画を導入側の置き換えに通すと、CLAUDE.md と AGENTS.md に feasibility-review の区画が入る（2.6・3.5・7・8.3）", async (t) => {
-  const root = temporary(t);
-  const iso = codexIsolation(t);
-  assert.equal(await runCli(["init"], io(root, iso).value), 0);
-  const rules = await import("../.agent-hooks/cc-sdd-bootstrap/install-rules.mjs");
-  // 区画の目印だけがある文書（導入の前の空の区画）を、配置物の区画で置き換える
-  const doc = `利用者の文書\n\n${rules.SECTION_BEGIN_MARKER}\n${rules.SECTION_END_MARKER}\n`;
-  const sections = {
-    claude: fs.readFileSync(path.join(root, ".agent-hooks/cc-sdd-bootstrap/agent-section-claude.md"), "utf8"),
-    codex: fs.readFileSync(path.join(root, ".agent-hooks/cc-sdd-bootstrap/agent-section-codex.md"), "utf8"),
-  };
-  for (const tool of ["claude", "codex"]) {
-    assert.equal(rules.validateSectionText(sections[tool]), null, tool);
-    const written = rules.replaceSection(doc, sections[tool]);
-    assert.ok(written.startsWith("利用者の文書"), tool);
-    assert.ok(written.includes("要件の段階"), tool);
-    assert.ok(written.includes("## タスク計画の確認"), tool);
-    assert.ok(written.includes("文章で守って"), tool);
-    assert.doesNotMatch(written, /brw|branch-release-workflow/, tool);
+    for (const phrase of [".kiro/steering/", "SKILL.md", "--role"]) assert.ok(written.includes(phrase), `${tool}: ${phrase}`);
+    assert.doesNotMatch(written, /brw|branch-release-workflow|feasibility|workflow\.prAfterValidate/, tool);
   }
 });
