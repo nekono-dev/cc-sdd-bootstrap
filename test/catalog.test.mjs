@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { catalog, DEPLOY_DIR, CONFIG_PATH, CLAUDE_SETTINGS_PATH, CODEX_HOOKS_PATH, AGENT_SECTION_FILES, AGENT_DOCS } from "../lib/catalog.mjs";
+import { renderDefinitions } from "../lib/agent-definitions.mjs";
 import pkg from "../package.json" with { type: "json" };
+
+// 撤去したスクリプト（作業ブランチの関門・子のモデルの拒否・旧い役割表）。登録にも配置にも残らないことを確かめる
+const RETIRED_SCRIPTS = ["work-branch-gate.mjs", "work-branch-gate-rules.mjs", "subagent-check.mjs", "subagent-roles.mjs"];
 
 function excludedBy(line, file) {
   const source = line.replace(/^\//, "").replace(/\/$/, "").split("*")
@@ -125,21 +129,34 @@ test("運用区画に標準文書の見出しを複製せず、道筋と目印�
   }
 });
 
-test("subagent-delegation のスクリプト・フック・生成物が登録され、配る範囲に含まれる", () => {
-  for (const name of ["subagent-check.mjs", "delegate.mjs", "subagent-roles.mjs"]) {
-    const file = `${DEPLOY_DIR}/${name}`;
-    assert.ok(catalog.files.some((item) => item.path === file), file);
-    assert.ok(pkg.files.includes(file), file);
-  }
-  const claude = catalog.hooks.find((hook) => hook.script === "subagent-check.mjs" && hook.tools.includes("claude"));
-  assert.deepEqual(claude, { tools: ["claude"], event: "PreToolUse", matcher: "Agent", script: "subagent-check.mjs", args: ["pre-tool-use", "--tool", "claude"], timeout: 10 });
-  const codex = catalog.hooks.find((hook) => hook.script === "subagent-check.mjs" && hook.tools.includes("codex"));
-  assert.deepEqual(codex, { tools: ["codex"], event: "PreToolUse", script: "subagent-check.mjs", args: ["pre-tool-use", "--tool", "codex"], timeout: 10 });
+test("subagent-delegation のスクリプトが配置・配る範囲に入り、静的な定義が生成される（3.1）", () => {
+  const file = `${DEPLOY_DIR}/delegate.mjs`;
+  assert.ok(catalog.files.some((item) => item.path === file), file);
+  assert.ok(pkg.files.includes(file), file);
   const generated = catalog.generated.find((item) => item.id === "subagent-definitions");
   assert.deepEqual(generated.owns, [".claude/agents/cc-sdd-*.md", ".codex/agents/cc_sdd_*.toml"]);
-  const rendered = generated.render({});
-  assert.equal(rendered.files.filter((file) => file.path.startsWith(".claude/agents/")).length, 12);
+  const rendered = generated.render();
+  assert.deepEqual(rendered.files.filter((file) => file.path.startsWith(".claude/agents/")).map((file) => file.path).sort(), [
+    ".claude/agents/cc-sdd-debug-sonnet.md",
+    ".claude/agents/cc-sdd-implement-haiku.md",
+    ".claude/agents/cc-sdd-investigate-haiku.md",
+    ".claude/agents/cc-sdd-review-sonnet.md",
+  ]);
   assert.deepEqual(rendered.files.filter((file) => file.path.startsWith(".codex/agents/")).map((file) => file.path), [".codex/agents/cc_sdd_implement.toml"]);
+});
+
+test("生成される定義は静的な定義と同じ内容で、設定の子の上限に依らない（3.1）", () => {
+  const generated = catalog.generated.find((item) => item.id === "subagent-definitions");
+  assert.deepEqual(generated.render(), renderDefinitions());
+  assert.deepEqual(generated.render({ subagents: { maxModel: { claude: "sonnet" } } }), renderDefinitions());
+});
+
+test("subagent-check と旧い役割表の部品は、フックの登録・配置一覧・配る範囲のいずれにも無い（3.1）", () => {
+  for (const name of RETIRED_SCRIPTS) {
+    assert.equal(catalog.hooks.some((hook) => hook.script === name), false, name);
+    assert.equal(catalog.files.some((item) => item.path === `${DEPLOY_DIR}/${name}`), false, name);
+    assert.equal(pkg.files.includes(`${DEPLOY_DIR}/${name}`), false, name);
+  }
 });
 
 test("承認の記録の 2 ファイルが配置一覧と配る範囲に登録される", () => {
@@ -167,15 +184,14 @@ test("subagent-delegation の節は、名前の取得・別の提供元の入口
   assert.doesNotMatch(section.codex, /subagent_type/);
 });
 
-test("work-branch-gate の登録・配置物・package.json の配布範囲が一致する（7.1）", () => {
+test("作業ブランチの関門は登録・配置・配る範囲のいずれにも無い（3.1）", () => {
   for (const tool of ["claude", "codex"]) {
-    const gate = catalog.hooks.filter((hook) => hook.script === "work-branch-gate.mjs" && hook.tools.includes(tool));
-    assert.deepEqual(gate.map((hook) => hook.event), ["UserPromptSubmit", "PreToolUse", "Stop"], tool);
+    assert.deepEqual(catalog.hooks.filter((hook) => hook.script === "work-branch-gate.mjs" && hook.tools.includes(tool)), [], tool);
   }
   for (const name of ["work-branch-gate.mjs", "work-branch-gate-rules.mjs"]) {
     const file = `${DEPLOY_DIR}/${name}`;
-    assert.ok(catalog.files.some((entry) => entry.path === file), file);
-    assert.ok(pkg.files.includes(file), file);
+    assert.equal(catalog.files.some((entry) => entry.path === file), false, file);
+    assert.equal(pkg.files.includes(file), false, file);
   }
 });
 

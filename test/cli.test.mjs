@@ -6,6 +6,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { parseArgs, buildUsage, runCli, formatSuccess, formatAbort, formatApplyFailure } from "../lib/cli.mjs";
 import { configFields } from "../lib/config-schema.mjs";
+import { catalog } from "../lib/catalog.mjs";
 
 /**
  * 一時の CODEX_HOME と HOME を作る。利用者の実際の ~/.codex を読み書きしないための分離。
@@ -199,14 +200,16 @@ test("途中失敗は失敗・済み・未処理・再実行する操作を表�
 
 /** config.toml の承認の記録の数（trusted_hash の行の数） */
 const recordCount = (text) => (text.match(/trusted_hash/g) ?? []).length;
+// 承認の記録の期待値はカタログの Codex 向けの登録数（1 件ずつ書かれる）
+const CODEX_RECORDS = catalog.hooks.filter((hook) => hook.tools.includes("codex")).length;
 
-test("init は自分のフック 12 件の承認の記録を書き、信頼の案内を出さない", async (t) => {
+test("init は自分のフックの承認の記録をカタログの件数だけ書き、信頼の案内を出さない", async (t) => {
   const root = temporary(t);
   const iso = codexIsolation(t);
   const streams = io(root, iso);
   assert.equal(await runCli(["init"], streams.value), 0);
   const config = fs.readFileSync(path.join(iso.codexHome, "config.toml"), "utf8");
-  assert.equal(recordCount(config), 12);
+  assert.equal(recordCount(config), CODEX_RECORDS);
   const output = streams.output().stdout;
   assert.ok(output.includes(TRUST_WRITTEN), output);
   assert.ok(!output.includes(TRUST_NOTE), output);
@@ -247,8 +250,9 @@ test("codex.trustHooks が false のとき、update と uninstall は config.tom
   // 記録が無い状態から始め、false のときに作られないことを確かめる
   fs.rmSync(config, { force: true });
   const current = JSON.parse(fs.readFileSync(settingFile, "utf8"));
-  // 計画に変更を作る（子の上限を下げると上の系統の定義が消える）ため、update の成功の表示を通る
-  fs.writeFileSync(settingFile, `${JSON.stringify({ ...current, codex: { trustHooks: false }, subagents: { maxModel: { claude: "sonnet" } } }, null, 2)}\n`);
+  // 計画に変更を作るため、配置物を 1 つ消しておく（静的な定義は設定の上限では変わらない）。update が写し直す
+  fs.writeFileSync(settingFile, `${JSON.stringify({ ...current, codex: { trustHooks: false } }, null, 2)}\n`);
+  fs.rmSync(path.join(root, ".agent-hooks/cc-sdd-bootstrap/delegate.mjs"), { force: true });
 
   const updated = io(root, iso);
   assert.equal(await runCli(["update"], updated.value), 0);
@@ -326,7 +330,7 @@ async function primeRecords(root, iso) {
   assert.equal(await runCli(["init"], io(root, iso).value), 0);
   assert.equal(await runCli(["update"], io(root, iso).value), 0);
   const config = path.join(iso.codexHome, "config.toml");
-  assert.equal(recordCount(fs.readFileSync(config, "utf8")), 12);
+  assert.equal(recordCount(fs.readFileSync(config, "utf8")), CODEX_RECORDS);
   return config;
 }
 
@@ -349,10 +353,10 @@ test("worktree の uninstall は承認の記録を外さず理由を出し、本
   const iso = codexIsolation(t);
   const config = path.join(iso.codexHome, "config.toml");
 
-  // 本体で init（記録 12 件）し、commit してから worktree を作る
+  // 本体で init（記録はカタログの件数）し、commit してから worktree を作る
   const initialized = io(main, iso);
   assert.equal(await runCli(["init"], initialized.value), 0, initialized.output().stderr);
-  assert.equal(recordCount(fs.readFileSync(config, "utf8")), 12);
+  assert.equal(recordCount(fs.readFileSync(config, "utf8")), CODEX_RECORDS);
   gitRun(main, ["add", "-A"]);
   gitRun(main, ["commit", "-q", "-m", "導入"]);
   const wt = path.join(base, "wt");
@@ -413,9 +417,8 @@ test("適用の途中で失敗した update は終了コード 1 で、既存の
   const before = staleHashes(current);
   assert.notEqual(before, current);
   fs.writeFileSync(config, before);
-  // 変更を作る（子の上限を下げると上の系統の定義が消える）。その適用を読み取り専用の置き場で失敗させる
-  const settingFile = path.join(root, ".cc-sdd-bootstrap.json");
-  fs.writeFileSync(settingFile, `${JSON.stringify({ ...JSON.parse(fs.readFileSync(settingFile, "utf8")), subagents: { maxModel: { claude: "sonnet" } } }, null, 2)}\n`);
+  // 変更を作る（定義のファイルを 1 つ消し、update が写し直す）。その適用を読み取り専用の置き場で失敗させる
+  fs.rmSync(path.join(root, ".claude/agents/cc-sdd-implement-haiku.md"), { force: true });
   const blocked = path.join(root, ".claude/agents");
   fs.chmodSync(blocked, 0o555);
   try {
