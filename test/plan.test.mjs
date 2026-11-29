@@ -252,3 +252,45 @@ test("既存の codex.trustHooks: false を update が保つ", () => {
   assert.ok(write, "項目を補う書き込みが計画に無い");
   assert.deepEqual(JSON.parse(write.content).codex, { trustHooks: false });
 });
+
+// 不要になった設定のキー（OBSOLETE_CONFIG_KEYS）の案内。値は検査・補完・書き換えしない
+const obsoleteNotice = (result) => result.notices.find((notice) => notice.code === "OBSOLETE_CONFIG_KEYS");
+
+test("古いキー（不正な値を含む）が残る設定でも update の計画は失敗せず、案内だけを出す", () => {
+  const text = '{"format":1,"ccSdd":{"version":"3.1.0","lang":"ja"},"codex":{"trustHooks":true},"workflow":123,"subagents":"x"}';
+  const result = realRun("update", text);
+  assert.equal(result.ok, true);
+  assert.deepEqual(obsoleteNotice(result), { code: "OBSOLETE_CONFIG_KEYS", keys: ["workflow", "subagents"] });
+  // 設定の内容を変えない（書き込みも作らない）
+  assert.equal(configWrite(result), undefined);
+});
+
+test("古いキーの値を保ったまま、他の項目の補完だけで設定を書き換える", () => {
+  const result = realRun("update", '{"format":1,"ccSdd":{"version":"3.1.0"},"workflow":123,"subagents":"x"}');
+  assert.equal(result.ok, true);
+  const write = configWrite(result);
+  assert.ok(write, "項目を補う書き込みが計画に無い");
+  const config = JSON.parse(write.content);
+  assert.equal(config.workflow, 123);
+  assert.equal(config.subagents, "x");
+  assert.equal(config.ccSdd.lang, "ja");
+});
+
+test("古いキーが 1 つだけなら、そのキーだけを案内する", () => {
+  const result = realRun("update", '{"format":1,"ccSdd":{"version":"3.1.0","lang":"ja"},"codex":{"trustHooks":true},"workflow":{"branchGate":true}}');
+  assert.equal(result.ok, true);
+  assert.deepEqual(obsoleteNotice(result).keys, ["workflow"]);
+});
+
+test("古いキーの無い設定では OBSOLETE_CONFIG_KEYS の案内を出さない", () => {
+  const result = realRun("update", '{"format":1,"ccSdd":{"version":"3.1.0","lang":"ja"},"codex":{"trustHooks":true}}');
+  assert.equal(result.ok, true);
+  assert.equal(obsoleteNotice(result), undefined);
+});
+
+test("init と uninstall は OBSOLETE_CONFIG_KEYS の案内を出さない", () => {
+  assert.equal(obsoleteNotice(realRun("init", null)), undefined);
+  const removed = computePlan({ operation: "uninstall", snapshot: { ...empty(), config: '{"format":1,"workflow":1,"subagents":1}' }, catalog, fields: realFields });
+  assert.equal(obsoleteNotice(removed), undefined);
+});
+

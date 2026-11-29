@@ -9,23 +9,13 @@ import {
   serializeConfig,
 } from "../lib/config.mjs";
 
-test("設定処理: workflow の項目が無ければ既定値で補い、入力済みの値は保つ", () => {
-  const parsed = parseConfig('{"format":1,"workflow":{"branchGate":false}}');
+test("設定処理: 不要になった workflow の値は検査せず、補完の対象にもしない", () => {
+  const parsed = parseConfig('{"format":1,"workflow":{"branchGate":false,"baseBranches":"main,,develop"}}');
   assert.equal(validateConfig(parsed.config, configFields), null);
   const filled = fillDefaults(parsed.config, configFields);
-  assert.equal(filled.config.workflow.branchGate, false);
-  assert.equal(filled.config.workflow.prAfterValidate, true);
-  assert.equal(filled.config.workflow.baseBranches, "main,master,develop");
-  assert.ok(filled.filled.includes("workflow.prAfterValidate"));
-  assert.ok(filled.filled.includes("workflow.baseBranches"));
-  assert.ok(!filled.filled.includes("workflow.branchGate"));
-});
-
-test("設定処理: workflow.baseBranches の不正値は項目つきで拒否する", () => {
-  const bad = parseConfig('{"format":1,"workflow":{"baseBranches":"main,,develop"}}');
-  const error = validateConfig(bad.config, configFields);
-  assert.equal(error.code, "CONFIG_INVALID");
-  assert.match(error.messages[0], /^workflow\.baseBranches: /);
+  // 値は保ち、項目定義の無いキーを補わない（案内は計画の通知で出す）
+  assert.deepEqual(filled.config.workflow, { branchGate: false, baseBranches: "main,,develop" });
+  assert.ok(!filled.filled.some((path) => path.startsWith("workflow")));
 });
 
 test("設定処理: format だけを必須にし、欠けた項目を補う", () => {
@@ -36,10 +26,6 @@ test("設定処理: format だけを必須にし、欠けた項目を補う", ()
   assert.deepEqual(filled.filled, [
     "ccSdd.lang",
     "codex.trustHooks",
-    "workflow.branchGate",
-    "workflow.prAfterValidate",
-    "workflow.baseBranches",
-    "subagents",
   ]);
   assert.equal(filled.config.ccSdd.version, "3.2.0");
   assert.deepEqual(filled.config.extra, { keep: true });
@@ -68,16 +54,16 @@ test("設定処理: 読めない文字列のエラーにファイル名を付け
   assert.match(result.error.messages[0], /理由|JSON/);
 });
 
-test("設定処理: 役割表の誤りを問題の項目つきで返し、旧項目（codex・models）は誤りにしない", () => {
-  const bad = parseConfig('{"format":1,"subagents":{"maxModel":{"claude":"fable"}}}');
-  const error = validateConfig(bad.config, configFields);
-  assert.equal(error.code, "CONFIG_INVALID");
-  assert.match(error.messages[0], /^subagents: .*subagents\.maxModel\.claude/);
+test("設定処理: 不要になった subagents の不正値は検査しない（値は保つ）", () => {
+  const bad = parseConfig('{"format":1,"subagents":{"maxModel":{"claude":"fable"}},"workflow":123}');
+  assert.equal(validateConfig(bad.config, configFields), null);
+  const filled = fillDefaults(bad.config, configFields);
+  assert.deepEqual(filled.config.subagents, { maxModel: { claude: "fable" } });
+  assert.equal(filled.config.workflow, 123);
+  // 旧項目（codex・models）も誤りにしない。codex.trustHooks の既定値だけが補われる
   const old = parseConfig('{"format":1,"codex":{"enabled":true},"models":{"x":1}}');
   assert.equal(validateConfig(old.config, configFields), null);
-  const filled = fillDefaults(old.config, configFields);
-  // 旧項目の中身は保つ。項目 codex.trustHooks の既定値だけが補われる
-  assert.deepEqual(filled.config.codex, { enabled: true, trustHooks: true });
-  assert.deepEqual(filled.config.models, { x: 1 });
-  assert.deepEqual(filled.config.subagents, {});
+  const oldFilled = fillDefaults(old.config, configFields);
+  assert.deepEqual(oldFilled.config.codex, { enabled: true, trustHooks: true });
+  assert.deepEqual(oldFilled.config.models, { x: 1 });
 });

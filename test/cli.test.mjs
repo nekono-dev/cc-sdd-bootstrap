@@ -139,6 +139,16 @@ test("導入成功は変更一覧と通知を日本語で表示する", () => {
   assert.match(output, /未承認.*AGENTS\.md/);
 });
 
+test("古い設定キーの案内を update の表示に出し、変更が無いときも出す", () => {
+  const notice = { code: "OBSOLETE_CONFIG_KEYS", keys: ["workflow", "subagents"] };
+  const text = "不要になった設定のキーが残っています: workflow・subagents。値は使われません。不要なら .cc-sdd-bootstrap.json から削除してください。";
+  const changed = formatSuccess("update", { changes: [{ kind: "write", path: ".codex/hooks.json", created: false }], notices: [notice] });
+  assert.ok(changed.includes(text), changed);
+  const unchanged = formatSuccess("update", { changes: [], notices: [notice] });
+  assert.ok(unchanged.includes(text), unchanged);
+  assert.ok(!formatSuccess("update", { changes: [{ kind: "write", path: ".codex/hooks.json", created: false }], notices: [] }).includes("不要になった設定のキー"));
+});
+
 test("update の成功にも Codex の承認・worktree 案内を表示する", () => {
   const output = formatSuccess("update", { changes: [{ kind: "write", path: ".codex/hooks.json", created: false }], notices: [] });
   for (const text of ["対話", "codex exec", "worktree", "本体の checkout", "node .agent-hooks/cc-sdd-bootstrap/install-cc-sdd.mjs", "AGENTS.md"]) assert.ok(output.includes(text), text);

@@ -107,13 +107,16 @@ test("一時の git リポジトリで init・利用者設定を保つ update・
   assert.equal(repeated.status, 0, repeated.stderr);
   assert.match(repeated.stdout, /変更はありません/);
 
+  // 不要になった subagents の値（不正なもの）は失敗させず、案内だけを出し、設定の内容は変えない（要件 6.2・6.3）
   const configText = fs.readFileSync(config, "utf8");
   const broken = { ...readJson(config), subagents: { maxModel: { claude: "fable" } } };
-  fs.writeFileSync(config, `${JSON.stringify(broken, null, 2)}\n`);
-  const failed = runOrSkip(t, root, ["update"]);
-  if (!failed) return;
-  assert.notEqual(failed.status, 0);
-  assert.match(`${failed.stdout}${failed.stderr}`, /subagents\.maxModel\.claude/);
+  const brokenText = `${JSON.stringify(broken, null, 2)}\n`;
+  fs.writeFileSync(config, brokenText);
+  const kept = runOrSkip(t, root, ["update"]);
+  if (!kept) return;
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.match(kept.stdout, /不要になった設定のキーが残っています: subagents。/);
+  assert.equal(fs.readFileSync(config, "utf8"), brokenText);
   fs.writeFileSync(config, configText);
 
   const claudeDoc = "# 標準の Claude 文書\n\n標準部分を残す。\n";
