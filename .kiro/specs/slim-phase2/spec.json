@@ -1,0 +1,22 @@
+{
+  "feature_name": "slim-phase2",
+  "created_at": "2026-11-29T02:31:55Z",
+  "updated_at": "2026-11-29T03:22:51Z",
+  "language": "ja",
+  "phase": "tasks-generated",
+  "approvals": {
+    "requirements": {
+      "generated": true,
+      "approved": true
+    },
+    "design": {
+      "generated": true,
+      "approved": true
+    },
+    "tasks": {
+      "generated": true,
+      "approved": true
+    }
+  },
+  "ready_for_implementation": true
+}

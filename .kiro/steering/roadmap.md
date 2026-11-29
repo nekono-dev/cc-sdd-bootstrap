@@ -118,7 +118,7 @@ branch-release-workflow のリポジトリで `/kiro-discovery` を実行して�
 2 段階に分ける（利用者の判断）。
 
 - **Phase 1（即効分）**: spec `slim-phase1`。運用の区画を英語・重複排除・最小化し（フックが効かない環境向けの重複説明も削る）、feasibility 機能（関門・記録・区画の文章・テスト・spec 文書）を撤去する。
-- **Phase 2（全体の見直し）**: Phase 1 の後に、別の `/kiro-discovery` で行う（brief は未作成）。利用者が捨てる候補にした部品は次の 2 つ。
+- **Phase 2（全体の見直し）**: Phase 1 の後に、別の `/kiro-discovery` で行い、spec `slim-phase2` にまとめた（2026-11-29。brief 作成済み）。利用者が捨てる候補にした部品は次の 2 つ。
   - work-branch-flow（作業ブランチの強制と検証後の PR）: 捨てる候補。
   - subagent-delegation 一式: **縮小**。cc-sdd 本来の動きに任せると子が指揮役と同じモデルになり、トークンの消費が大きい。役割表を、外部の提供元（Codex・Claude の別 CLI）が使えるときは積極的に使い、指揮役のトークンを減らす方向で見直す。
   - kiro-gate・install-freshness は今のまま残す（利用者の選択なし）。
@@ -128,3 +128,6 @@ branch-release-workflow のリポジトリで `/kiro-discovery` を実行して�
 ## Specs（見直しで追加）
 
 - [x] slim-phase1 -- 運用の区画の英語化・重複排除・最小化と、feasibility 機能（feasibility-review）の撤去. Dependencies: installer-core, session-install
+- 2026-11-29: Phase 2 の discovery。利用者の判断: work-branch-flow は全部撤去。subagent-delegation は「固定の（静的な）エージェント定義と別提供元の入口（delegate.mjs）だけ」残し、子のモデルを拒否するフック・動的な生成・設定の上限・`--resolve-model` は撤去。外部の使い方は「調査・レビュー・デバッグを外部、実装は安い自社モデル」。codex-trust は残す（残るフックの承認にも要るため）。brief: `.kiro/specs/slim-phase2/brief.md`。
+
+- [ ] slim-phase2 -- work-branch-flow の撤去と、subagent-delegation の縮小（静的な定義・別提供元の入口だけを残す）. Dependencies: slim-phase1
