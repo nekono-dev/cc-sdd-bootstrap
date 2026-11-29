@@ -6,6 +6,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { catalog } from "../lib/catalog.mjs";
+import { renderDefinitions } from "../lib/agent-definitions.mjs";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const entry = path.join(packageRoot, "bin/cc-sdd-bootstrap.mjs");
@@ -409,4 +410,153 @@ test("feasibility の項目が最初から無い導入先でも update は成功
     assert.doesNotMatch(result.stdout, /^削除: /m);
   }
   assert.deepEqual([claudeSettings, codexHooks].map((file) => fs.readFileSync(file, "utf8")), before);
+});
+
+// ---- 撤去した仕組みの旧い導入先への更新（slim-phase2 の 4.1。要件 3.7・6.2・7.1〜7.4・7.6） ----
+
+/** 撤去した配置物（作業ブランチの関門 2 ファイル・子のモデルの拒否 2 ファイル） */
+const RETIRED_DEPLOY_FILES = [
+  ".agent-hooks/cc-sdd-bootstrap/work-branch-gate.mjs",
+  ".agent-hooks/cc-sdd-bootstrap/work-branch-gate-rules.mjs",
+  ".agent-hooks/cc-sdd-bootstrap/subagent-check.mjs",
+  ".agent-hooks/cc-sdd-bootstrap/subagent-roles.mjs",
+];
+/** 撤去前の Claude 用の定義 12 個（役割 4 × 格 3）。静的な定義として残るのは下の 4 つだけ */
+const OLD_CLAUDE_AGENTS = ["implement", "investigate", "review", "debug"]
+  .flatMap((role) => ["haiku", "sonnet", "opus"].map((tier) => `cc-sdd-${role}-${tier}.md`));
+const STATIC_CLAUDE_AGENTS = ["cc-sdd-implement-haiku.md", "cc-sdd-investigate-haiku.md", "cc-sdd-review-sonnet.md", "cc-sdd-debug-sonnet.md"];
+const RETIRED_CLAUDE_AGENTS = OLD_CLAUDE_AGENTS.filter((name) => !STATIC_CLAUDE_AGENTS.includes(name));
+const RETIRED_CODEX_AGENT = ".codex/agents/cc_sdd_implement.toml";
+const RETIRED_CONFIG = { workflow: { branchGate: false }, subagents: "不正な値" };
+
+/** 撤去前の作業ブランチの関門（3 件）と子のモデルの拒否（1 件）の登録。形は撤去前の catalog と同じ */
+function retiredHookGroups(tool) {
+  const command = (script, args) => (tool === "claude"
+    ? `node "$CLAUDE_PROJECT_DIR/.agent-hooks/cc-sdd-bootstrap/${script}" ${args} --tool claude`
+    : `node "$(git rev-parse --show-toplevel)/.agent-hooks/cc-sdd-bootstrap/${script}" ${args} --tool ${tool}`);
+  const gate = (args, timeout) => ({ hooks: [{ type: "command", command: command("work-branch-gate.mjs", args), timeout }] });
+  const check = (matcher) => ({ ...(matcher ? { matcher } : {}), hooks: [{ type: "command", command: command("subagent-check.mjs", "pre-tool-use"), timeout: 10 }] });
+  return [
+    ["UserPromptSubmit", gate("user-prompt-submit", 10)],
+    ["PreToolUse", gate("pre-tool-use", 10)],
+    ["Stop", gate("stop", 15)],
+    ["PreToolUse", check(tool === "claude" ? "Agent" : undefined)],
+  ];
+}
+
+/** 撤去前の導入の状態を作る（登録・配置物・旧い定義・古い設定・利用者のフック） */
+function stageRetiredInstall(root) {
+  const hookFiles = { claude: path.join(root, ".claude/settings.json"), codex: path.join(root, ".codex/hooks.json") };
+  for (const [tool, file] of Object.entries(hookFiles)) {
+    const hooks = readJson(file);
+    hooks.hooks ??= {};
+    for (const [event, group] of retiredHookGroups(tool)) {
+      hooks.hooks[event] ??= [];
+      hooks.hooks[event].push(group);
+    }
+    hooks.hooks.UserPromptSubmit.push({ hooks: [{ type: "command", command: USER_HOOK, timeout: 10 }] });
+    fs.writeFileSync(file, `${JSON.stringify(hooks, null, 2)}\n`);
+  }
+  for (const file of RETIRED_DEPLOY_FILES) fs.writeFileSync(path.join(root, file), "console.log(\"旧い配置物\");\n");
+  fs.mkdirSync(path.join(root, ".claude/agents"), { recursive: true });
+  for (const name of OLD_CLAUDE_AGENTS) fs.writeFileSync(path.join(root, ".claude/agents", name), "旧い定義\n");
+  fs.writeFileSync(path.join(root, RETIRED_CODEX_AGENT), "旧い定義\n");
+  const config = path.join(root, ".cc-sdd-bootstrap.json");
+  fs.writeFileSync(config, `${JSON.stringify({ ...readJson(config), ...RETIRED_CONFIG }, null, 2)}\n`);
+}
+
+/** 静的な定義（renderDefinitions）の内容と、導入先の同じパスの内容が一致するか */
+const isStaticDefinition = (root, file) => fs.readFileSync(path.join(root, file.path), "utf8") === file.content;
+
+test("撤去した仕組みの旧い導入先に update を適用すると、登録・配置物・旧い定義が外れ、利用者のフックと設定の値が残り、古い設定の案内が出る", (t) => {
+  const root = temporary(t);
+  const initialized = runOrSkip(t, root, ["init"]);
+  if (!initialized) return;
+  assert.equal(initialized.status, 0, initialized.stderr);
+  const staticFiles = renderDefinitions().files;
+  const claudeSettings = path.join(root, ".claude/settings.json");
+  const codexHooks = path.join(root, ".codex/hooks.json");
+  // 撤去前の登録の件数（init の後の件数を基準にする。撤去前のコミットでは init の時点で登録がある）
+  const countOf = (file, mark) => hookCommands(file).filter((command) => command.includes(mark)).length;
+  const gatesBefore = [claudeSettings, codexHooks].map((file) => countOf(file, "/work-branch-gate.mjs"));
+  const checksBefore = [claudeSettings, codexHooks].map((file) => countOf(file, "/subagent-check.mjs"));
+  stageRetiredInstall(root);
+
+  // 対照: 旧い状態が実際に作られている（撤去前の登録を追加した分だけ件数が増える）。無いまま通らないように確かめる
+  [claudeSettings, codexHooks].forEach((file, index) => {
+    assert.equal(countOf(file, "/work-branch-gate.mjs") - gatesBefore[index], 3, file);
+    assert.equal(countOf(file, "/subagent-check.mjs") - checksBefore[index], 1, file);
+    assert.ok(hookCommands(file).includes(USER_HOOK));
+  });
+  for (const file of RETIRED_DEPLOY_FILES) assert.ok(fs.existsSync(path.join(root, file)), `${file} がありません`);
+  for (const name of OLD_CLAUDE_AGENTS) assert.ok(fs.existsSync(path.join(root, ".claude/agents", name)), `${name} がありません`);
+  assert.ok(staticFiles.every((file) => !isStaticDefinition(root, file)), "旧い定義が静的な内容のままです");
+  const configPath = path.join(root, ".cc-sdd-bootstrap.json");
+  const before = readJson(configPath);
+  assert.deepEqual({ workflow: before.workflow, subagents: before.subagents }, RETIRED_CONFIG);
+
+  const updated = runOrSkip(t, root, ["update"]);
+  if (!updated) return;
+  assert.equal(updated.status, 0, updated.stderr);
+
+  // 登録: 撤去したものだけが両ツールから外れ、導入・kiro-gate・鮮度・利用者のフックは残る
+  for (const file of [claudeSettings, codexHooks]) {
+    const commands = hookCommands(file).join("\n");
+    assert.doesNotMatch(commands, /work-branch-gate\.mjs|subagent-check\.mjs/, path.relative(root, file));
+    for (const keep of ["install-cc-sdd.mjs", "kiro-gate.mjs", "freshness.mjs"]) {
+      assert.match(commands, new RegExp(keep.replace(".", "\\.")), `${path.relative(root, file)} の ${keep} の登録が残っていません`);
+    }
+    assert.ok(hookCommands(file).includes(USER_HOOK), `${path.relative(root, file)} の利用者のフックが残っていません`);
+  }
+
+  // 配置物と定義: 撤去した 4 つの配置物・旧い 8 つの定義は削除され、削除の行に道筋が出る
+  const deletedLine = lineStarting(updated.stdout, "削除: ");
+  for (const file of RETIRED_DEPLOY_FILES) {
+    assert.ok(!fs.existsSync(path.join(root, file)), `${file} が残っています`);
+    assert.ok(deletedLine.includes(file), `削除の行に ${file} がありません: ${deletedLine}`);
+  }
+  for (const name of RETIRED_CLAUDE_AGENTS) {
+    assert.ok(!fs.existsSync(path.join(root, ".claude/agents", name)), `${name} が残っています`);
+    assert.ok(deletedLine.includes(`.claude/agents/${name}`), `削除の行に ${name} がありません: ${deletedLine}`);
+  }
+  // 残る 4 つ（Claude）と Codex の定義は、静的な定義の内容になる
+  const remaining = fs.readdirSync(path.join(root, ".claude/agents")).filter((name) => name.startsWith("cc-sdd-")).sort();
+  assert.deepEqual(remaining, [...STATIC_CLAUDE_AGENTS].sort());
+  for (const file of staticFiles) assert.ok(isStaticDefinition(root, file), `${file.path} が静的な内容になっていません`);
+
+  // 設定: 値は変わらず、古いキーの案内に両方のキー名が出る。更新の行に両ツールの設定ファイルが出る
+  const after = readJson(configPath);
+  assert.deepEqual({ workflow: after.workflow, subagents: after.subagents }, RETIRED_CONFIG);
+  assert.match(updated.stdout, /不要になった設定のキーが残っています: workflow・subagents。/);
+  const updatedLine = lineStarting(updated.stdout, "更新: ");
+  assert.ok(updatedLine.includes(".claude/settings.json") && updatedLine.includes(".codex/hooks.json"), updatedLine);
+
+  // 再実行: 差分が無く、古いキーの案内だけが残る
+  const repeated = runOrSkip(t, root, ["update"]);
+  if (!repeated) return;
+  assert.equal(repeated.status, 0, repeated.stderr);
+  assert.match(repeated.stdout, /変更はありません/);
+  assert.match(repeated.stdout, /不要になった設定のキーが残っています: workflow・subagents。/);
+  assert.doesNotMatch(repeated.stdout, /^削除: /m);
+});
+
+test("撤去対象が最初から無い導入先でも update は成功し、変更は無く、再実行しても同じで、古いキーの案内は出ない", (t) => {
+  const root = temporary(t);
+  const initialized = runOrSkip(t, root, ["init"]);
+  if (!initialized) return;
+  assert.equal(initialized.status, 0, initialized.stderr);
+  const files = [".claude/settings.json", ".codex/hooks.json", ".cc-sdd-bootstrap.json", ...OLD_CLAUDE_AGENTS.map((name) => `.claude/agents/${name}`)]
+    .filter((file) => fs.existsSync(path.join(root, file)));
+  const before = files.map((file) => fs.readFileSync(path.join(root, file), "utf8"));
+  for (const file of RETIRED_DEPLOY_FILES) assert.ok(!fs.existsSync(path.join(root, file)));
+
+  for (let pass = 0; pass < 2; pass += 1) {
+    const result = runOrSkip(t, root, ["update"]);
+    if (!result) return;
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /変更はありません/);
+    assert.doesNotMatch(result.stdout, /不要になった設定のキー/);
+    assert.doesNotMatch(result.stdout, /^(削除|更新): /m);
+  }
+  assert.deepEqual(files.map((file) => fs.readFileSync(path.join(root, file), "utf8")), before);
 });
