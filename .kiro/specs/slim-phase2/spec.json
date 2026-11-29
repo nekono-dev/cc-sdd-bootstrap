@@ -1,7 +1,7 @@
 {
-  "feature_name": "work-branch-flow",
-  "created_at": "2026-11-25T15:29:34Z",
-  "updated_at": "2026-11-26T04:30:00Z",
+  "feature_name": "slim-phase2",
+  "created_at": "2026-11-29T02:31:55Z",
+  "updated_at": "2026-11-29T04:14:13Z",
   "language": "ja",
   "phase": "implementation-complete",
   "approvals": {

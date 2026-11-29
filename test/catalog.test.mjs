@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { catalog, DEPLOY_DIR, CONFIG_PATH, CLAUDE_SETTINGS_PATH, CODEX_HOOKS_PATH, AGENT_SECTION_FILES, AGENT_DOCS } from "../lib/catalog.mjs";
+import { renderDefinitions } from "../lib/agent-definitions.mjs";
 import pkg from "../package.json" with { type: "json" };
+
+// 撤去したスクリプト（作業ブランチの関門・子のモデルの拒否・旧い役割表）。登録にも配置にも残らないことを確かめる
+const RETIRED_SCRIPTS = ["work-branch-gate.mjs", "work-branch-gate-rules.mjs", "subagent-check.mjs", "subagent-roles.mjs"];
 
 function excludedBy(line, file) {
   const source = line.replace(/^\//, "").replace(/\/$/, "").split("*")
@@ -125,21 +129,34 @@ test("運用区画に標準文書の見出しを複製せず、道筋と目印�
   }
 });
 
-test("subagent-delegation のスクリプト・フック・生成物が登録され、配る範囲に含まれる", () => {
-  for (const name of ["subagent-check.mjs", "delegate.mjs", "subagent-roles.mjs"]) {
-    const file = `${DEPLOY_DIR}/${name}`;
-    assert.ok(catalog.files.some((item) => item.path === file), file);
-    assert.ok(pkg.files.includes(file), file);
-  }
-  const claude = catalog.hooks.find((hook) => hook.script === "subagent-check.mjs" && hook.tools.includes("claude"));
-  assert.deepEqual(claude, { tools: ["claude"], event: "PreToolUse", matcher: "Agent", script: "subagent-check.mjs", args: ["pre-tool-use", "--tool", "claude"], timeout: 10 });
-  const codex = catalog.hooks.find((hook) => hook.script === "subagent-check.mjs" && hook.tools.includes("codex"));
-  assert.deepEqual(codex, { tools: ["codex"], event: "PreToolUse", script: "subagent-check.mjs", args: ["pre-tool-use", "--tool", "codex"], timeout: 10 });
+test("subagent-delegation のスクリプトが配置・配る範囲に入り、静的な定義が生成される（3.1）", () => {
+  const file = `${DEPLOY_DIR}/delegate.mjs`;
+  assert.ok(catalog.files.some((item) => item.path === file), file);
+  assert.ok(pkg.files.includes(file), file);
   const generated = catalog.generated.find((item) => item.id === "subagent-definitions");
   assert.deepEqual(generated.owns, [".claude/agents/cc-sdd-*.md", ".codex/agents/cc_sdd_*.toml"]);
-  const rendered = generated.render({});
-  assert.equal(rendered.files.filter((file) => file.path.startsWith(".claude/agents/")).length, 12);
+  const rendered = generated.render();
+  assert.deepEqual(rendered.files.filter((file) => file.path.startsWith(".claude/agents/")).map((file) => file.path).sort(), [
+    ".claude/agents/cc-sdd-debug-sonnet.md",
+    ".claude/agents/cc-sdd-implement-haiku.md",
+    ".claude/agents/cc-sdd-investigate-haiku.md",
+    ".claude/agents/cc-sdd-review-sonnet.md",
+  ]);
   assert.deepEqual(rendered.files.filter((file) => file.path.startsWith(".codex/agents/")).map((file) => file.path), [".codex/agents/cc_sdd_implement.toml"]);
+});
+
+test("生成される定義は静的な定義と同じ内容で、設定の子の上限に依らない（3.1）", () => {
+  const generated = catalog.generated.find((item) => item.id === "subagent-definitions");
+  assert.deepEqual(generated.render(), renderDefinitions());
+  assert.deepEqual(generated.render({ subagents: { maxModel: { claude: "sonnet" } } }), renderDefinitions());
+});
+
+test("subagent-check と旧い役割表の部品は、フックの登録・配置一覧・配る範囲のいずれにも無い（3.1）", () => {
+  for (const name of RETIRED_SCRIPTS) {
+    assert.equal(catalog.hooks.some((hook) => hook.script === name), false, name);
+    assert.equal(catalog.files.some((item) => item.path === `${DEPLOY_DIR}/${name}`), false, name);
+    assert.equal(pkg.files.includes(`${DEPLOY_DIR}/${name}`), false, name);
+  }
 });
 
 test("承認の記録の 2 ファイルが配置一覧と配る範囲に登録される", () => {
@@ -150,32 +167,46 @@ test("承認の記録の 2 ファイルが配置一覧と配る範囲に登録�
   }
 });
 
-test("subagent-delegation の節は、名前の取得・別の提供元の入口・役割・起動の書き方を含み、起動の書き方がツール間で入れ替わらない（3.1・3.2）", () => {
+test("subagent-delegation の節は、別の提供元の入口・役割・指示のファイルの置き場を含み、起動の書き方がツール間で入れ替わらない（3.1・3.2）", () => {
   const section = catalog.agentSections.find((item) => item.id === "subagent-delegation");
   assert.ok(section, "subagent-delegation の節が無い");
   for (const tool of ["claude", "codex"]) {
     const body = section[tool];
-    for (const keyword of ["delegate.mjs", "--resolve-model", "--orchestrator-model", "--role review", "--role debug", "--role investigate", "Haiku", "Astra"]) {
+    for (const keyword of ["delegate.mjs", "--role", "--instructions", "~/.cache/cc-sdd-bootstrap-scratch/"]) {
       assert.ok(body.includes(keyword), `${tool}: ${keyword}`);
     }
   }
+  // Claude 用は組み込みの定義の名前で起動し、Codex 用は cc_sdd_implement で起動する
+  for (const name of ["cc-sdd-implement-haiku", "cc-sdd-investigate-haiku", "cc-sdd-review-sonnet", "cc-sdd-debug-sonnet"]) {
+    assert.ok(section.claude.includes(name), `claude: ${name}`);
+    assert.doesNotMatch(section.codex, new RegExp(name), `codex に Claude 用の名前が混ざっている: ${name}`);
+  }
   assert.ok(section.claude.includes("subagent_type"));
   assert.doesNotMatch(section.claude, /\bagent_type\b/);
+  assert.ok(section.codex.includes("cc_sdd_implement"));
   assert.ok(section.codex.includes("agent_type"));
-  assert.ok(section.codex.includes("reasoning_effort"));
-  assert.ok(section.codex.includes("`model`"));
+  assert.ok(section.codex.includes("fork_turns"));
   assert.doesNotMatch(section.codex, /subagent_type/);
 });
 
-test("work-branch-gate の登録・配置物・package.json の配布範囲が一致する（7.1）", () => {
+test("subagent-delegation の節は役割表・旧い引数・推論量の選び方を含まない（3.2）", () => {
   for (const tool of ["claude", "codex"]) {
-    const gate = catalog.hooks.filter((hook) => hook.script === "work-branch-gate.mjs" && hook.tools.includes(tool));
-    assert.deepEqual(gate.map((hook) => hook.event), ["UserPromptSubmit", "PreToolUse", "Stop"], tool);
+    const body = catalog.agentSections.find((item) => item.id === "subagent-delegation")[tool];
+    assert.doesNotMatch(body, /^\|\s*Orchestrator\s*\|/m, `${tool}: 役割表`);
+    for (const word of ["--resolve-model", "--orchestrator-model", "tier", "Tier"]) {
+      assert.equal(body.includes(word), false, `${tool}: ${word}`);
+    }
+  }
+});
+
+test("作業ブランチの関門は登録・配置・配る範囲のいずれにも無い（3.1）", () => {
+  for (const tool of ["claude", "codex"]) {
+    assert.deepEqual(catalog.hooks.filter((hook) => hook.script === "work-branch-gate.mjs" && hook.tools.includes(tool)), [], tool);
   }
   for (const name of ["work-branch-gate.mjs", "work-branch-gate-rules.mjs"]) {
     const file = `${DEPLOY_DIR}/${name}`;
-    assert.ok(catalog.files.some((entry) => entry.path === file), file);
-    assert.ok(pkg.files.includes(file), file);
+    assert.equal(catalog.files.some((entry) => entry.path === file), false, file);
+    assert.equal(pkg.files.includes(file), false, file);
   }
 });
 
@@ -221,10 +252,19 @@ test("区画の本文は英語で、日本語の文字を含まない（1.1）",
   }
 });
 
-test("区画の本文は空行を除いて 40 行以下（3.4）", () => {
+test("区画の本文は空行を除いて 20 行以下（3.4・5.5）", () => {
   for (const tool of ["claude", "codex"]) {
     const lines = renderBody(tool).split("\n").filter((line) => line.trim() !== "");
-    assert.ok(lines.length <= 40, `${tool}: ${lines.length} 行`);
+    assert.ok(lines.length <= 20, `${tool}: ${lines.length} 行`);
+  }
+});
+
+test("subagent-delegation の節は空行を除いて 8 行以下（5.5）", () => {
+  const section = catalog.agentSections.find((item) => item.id === "subagent-delegation");
+  assert.ok(section, "subagent-delegation の節が無い");
+  for (const tool of ["claude", "codex"]) {
+    const lines = section[tool].split("\n").filter((line) => line.trim() !== "");
+    assert.ok(lines.length <= 8, `${tool}: ${lines.length} 行`);
   }
 });
 
@@ -248,8 +288,8 @@ function normalizeCommon(text) {
 // subagent-delegation の節の起動行の固定文。2.2 の英語の本文は、ツールごとにこの文をそのまま 1 行ずつ書く約束とする
 // 比べるときは、この固定文の行をプレースホルダーに置き換えて行の位置を保つ（追記・位置の移動は不一致になる）
 const LAUNCH_LINE = {
-  claude: "- Launch (Claude): pass the resolved name as `subagent_type`.",
-  codex: "- Launch (Codex): use `cc_sdd_implement` as `agent_type`, pass the resolved name as `model` and the effort as `reasoning_effort`, and set `fork_turns` to `none`.",
+  claude: "- Launch (Claude): use the Agent tool with `subagent_type` `cc-sdd-implement-haiku` for implementation and fixes; if the other provider is unavailable, use `cc-sdd-investigate-haiku`, `cc-sdd-review-sonnet`, or `cc-sdd-debug-sonnet` for investigation, review, and debugging.",
+  codex: "- Launch (Codex): use `cc_sdd_implement` as `agent_type` for implementation and fixes and set `fork_turns` to `none`; if the other provider is unavailable, do investigation, review, and debugging yourself.",
 };
 const LAUNCH_PLACEHOLDER = "<LAUNCH_LINE>";
 
