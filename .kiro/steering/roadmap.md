@@ -77,7 +77,7 @@ cc-sdd（Kiro 方式の仕様駆動開発のスキル集）の運用一式を、
 ## Specs (dependency order)
 
 - [x] subagent-delegation -- 役割表、両ベンダのエージェント定義の生成、子のモデルの拒否（未指定・指揮役と同じ）、別ベンダの CLI を起動する入口と委任の手順の文章. Dependencies: installer-core
-- [x] feasibility-review -- 設計・タスクのレビュー（`/kiro-validate-design`・`/kiro-spec-tasks`）に実現性の観点（一次資料か実機の PoC による根拠）を外から渡し、通るまで `/kiro-spec-tasks`・`/kiro-impl` を止める。実機の確認をタスク計画の最初に置く文章. Dependencies: installer-core, kiro-gate
+- [x] feasibility-review -- 2026-11-29 に撤去（slim-phase1）。関門・区画の文章・テストは撤去済み。spec 文書と各 spec の `feasibility.md` の削除は slim-phase1 のタスク 6.2 で行う. Dependencies: installer-core, kiro-gate
 - [x] codex-hook-trust -- 導入・更新の行程で Codex のフックの信頼の承認の記録（`~/.codex/config.toml` の `trusted_hash`）を自動で書き、Claude から起動する `codex exec` の子には `--dangerously-bypass-hook-trust` を付ける（併用）。最初にハッシュの計算方法を PoC で特定する. Dependencies: installer-core, subagent-delegation
 - [x] work-branch-flow -- 設定のオプション（既定 on）で、新機能追加系の作業（kiro-discovery・spec-init/quick/batch・kiro-impl）の前に作業ブランチにいることをフックで強制し、kiro-validate-impl の後は PR を作る（文章＋終了時の停止）。brw を知らない前提で、ブランチ作成・PR 作成の操作を試みるだけにし、brw 導入済みならそのフックの拒否で brw の手順へ移る. Dependencies: installer-core, kiro-gate
 
@@ -96,6 +96,7 @@ cc-sdd（Kiro 方式の仕様駆動開発のスキル集）の運用一式を、
 - 2026-11-26: work-branch-flow・feasibility-review を実装し、develop に取り込んだ（PR #8・#9）。取り込み後の普通の checkout と worktree での確認（5.3）も、両ツールで OK 26 / NG 0。`brw create` を重ねた Codex の構成などは未確認として結果に残した。
 - [x] install-freshness -- 導入時に配布元の版（コミット）と配置物の内容の指紋を記録し、セッション開始時に配置物が古い・欠けていることを検知して更新コマンドを案内する（自動更新はしない）。Dependencies: installer-core, session-install
 - 2026-11-26: install-freshness の実装（タスク 1.1〜3.1）を作業ブランチで完了し、`/kiro-validate-impl` は GO。実機の確認（npx・claude・codex）は OK 21 件、利用者への伝達は Claude Code では保証できない（要件 4.5）。
+- 2026-11-29: feasibility 機能の撤去と、運用の区画の最小化（詳細は slim-phase1）。
 
 ## 基底ブランチ・導入コピーの同期（2026-11-26）
 

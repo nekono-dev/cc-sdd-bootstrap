@@ -40,7 +40,7 @@
   - _Requirements: 5.1, 5.2, 5.3, 5.4, 5.5, 5.6_
 
 - [ ] 5. 文書の整理
-- [ ] 5.1 steering と README から feasibility の記述を外す
+- [x] 5.1 steering と README から feasibility の記述を外す
   - `tech.md`・`structure.md`・`roadmap.md` から、関門と記録を現行の仕組みとして述べる記述を外す。`structure.md` の PoC 文書の節は、実現性の記録への言及を外し、置き場と書式だけにする。`roadmap.md` の経緯に撤去を記録する。
   - README の区画に関する記述を、新しい最小の区画に合わせる。
   - 完了の状態: 経緯の記述と他の spec の過去の文書を除き、steering と README に feasibility の関門・記録を現行として述べる記述が無い。
