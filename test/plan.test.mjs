@@ -148,11 +148,11 @@ test("両ツールの運用区画を配置し、同じ内容なら再配置し�
   const sections = first.changes.filter((change) => change.kind === "write" && sectionPaths.includes(change.path));
   assert.equal(sections.length, 2);
   for (const section of sections) {
-    assert.match(section.content, /^<!-- cc-sdd-bootstrap:begin.* -->\n/);
-    assert.match(section.content, /<!-- cc-sdd-bootstrap:end -->\n$/);
-    assert.match(section.content, /This section is written by cc-sdd-bootstrap installs/);
-    assert.equal((section.content.match(/<!-- cc-sdd-bootstrap:begin/g) ?? []).length, 1);
-    assert.equal((section.content.match(/<!-- cc-sdd-bootstrap:end/g) ?? []).length, 1);
+    // 目印の行と「編集しない」案内を含まず、本文だけを空行でつないで末尾の改行 1 つで終わる（2.1・2.2・3.2）
+    assert.doesNotMatch(section.content, /<!-- cc-sdd-bootstrap:(?:begin|end)/);
+    assert.doesNotMatch(section.content, /This section is written by cc-sdd-bootstrap installs/);
+    assert.match(section.content, /^Before starting work, read the project rules in/);
+    assert.match(section.content, /[^\n]\n$/);
   }
   const current = { ...empty(), config: first.changes.find((c) => c.path === ".cc-sdd-bootstrap.json").content };
   current.deployDirFiles = { ...current.sourceFiles };
@@ -166,6 +166,17 @@ test("両ツールの運用区画を配置し、同じ内容なら再配置し�
     if (change.path === RECORD_PATH) current.deployDirFiles[RECORD_PATH] = Buffer.from(change.content);
   }
   assert.deepEqual(run("update", current).changes, []);
+});
+
+test("計画される運用区画は、区画の節を空行でつないだ本文に末尾の改行 1 つを足したものと一致する（2.1・3.2）", () => {
+  const result = run("init", empty());
+  assert.equal(result.ok, true);
+  for (const tool of ["claude", "codex"]) {
+    const write = result.changes.find((change) => change.path === `.agent-hooks/cc-sdd-bootstrap/agent-section-${tool}.md`);
+    assert.ok(write, `${tool} の区画の書き込みが計画に無い`);
+    const body = catalog.agentSections.map((section) => section[tool]).filter(Boolean).join("\n\n");
+    assert.equal(write.content, `${body}\n`, tool);
+  }
 });
 
 test("配置先のカタログファイルが同じ内容なら書き込みに載せない", () => {

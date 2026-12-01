@@ -1,4 +1,4 @@
-import { readInstallConfig, parseState, buildState, FAILURE_RECORD, STATE_PATH, LOCK_PATH, RETRY_COMMAND, NPX_TIMEOUT_MS, STALE_LOCK_MS, decideInstall, removalTargets, buildManifest, npxArgs, messageInstalled, messageSkipped, messageReadSkillDirectly, messageBlocked, messageUsage, SECTION_BEGIN_MARKER, SECTION_END_MARKER, inspectSection, replaceSection, validateSectionText, messageSectionRewritten } from "../.agent-hooks/cc-sdd-bootstrap/install-rules.mjs";
+import { readInstallConfig, parseState, buildState, FAILURE_RECORD, STATE_PATH, LOCK_PATH, RETRY_COMMAND, NPX_TIMEOUT_MS, STALE_LOCK_MS, decideInstall, removalTargets, buildManifest, npxArgs, messageInstalled, messageSkipped, messageReadSkillDirectly, messageBlocked, messageUsage, sectionIsCurrent } from "../.agent-hooks/cc-sdd-bootstrap/install-rules.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -160,7 +160,7 @@ const facts = (overrides = {}) => ({
   lock: { present: false },
   failure: { present: false },
   missingFiles: [],
-  sectionPresent: { claude: true, codex: true },
+  sectionCurrent: { claude: true, codex: true },
   ...overrides
 });
 
@@ -215,9 +215,9 @@ test("記録した道筋のうち今は無いものがあれば入れ直す（re
   assert.deepEqual(decideInstall(facts({ missingFiles: [KIRO_SKILL] })), { action: "install", reason: "files-missing" });
 });
 
-test("どちらかの文書に運用の区画が無ければ入れ直す（reason は section-missing）", () => {
-  assert.deepEqual(decideInstall(facts({ sectionPresent: { claude: false, codex: true } })), { action: "install", reason: "section-missing" });
-  assert.deepEqual(decideInstall(facts({ sectionPresent: { claude: true, codex: false } })), { action: "install", reason: "section-missing" });
+test("どちらかの文書の運用の区画が現行でなければ入れ直す（reason は section-outdated）", () => {
+  assert.deepEqual(decideInstall(facts({ sectionCurrent: { claude: false, codex: true } })), { action: "install", reason: "section-outdated" });
+  assert.deepEqual(decideInstall(facts({ sectionCurrent: { claude: true, codex: false } })), { action: "install", reason: "section-outdated" });
 });
 
 test("内容だけが変わった導入物は道筋がある限り省く（内容は判断の材料に無い）", () => {
@@ -364,50 +364,53 @@ test("利用手順は準備スクリプトの 1 行・手元の初回の始め�
 });
 
 
-// 区画だけの書き直し（subagent-delegation 5.15）
-const SECTION_TEXT = `${SECTION_BEGIN_MARKER}\n\n新しい文章\n\n${SECTION_END_MARKER}\n`;
-const OLD_SECTION = `${SECTION_BEGIN_MARKER}\n\n古い文章\n\n${SECTION_END_MARKER}\n`;
+// 運用の区画の現行判定（文書の末尾が配置物の区画の文章と一致するか）
+const SECTION_TEXT = "## 運用の区画\n\n新しい文章\n";
+const OLD_FORM_TEXT = "<!-- cc-sdd-bootstrap:begin（旧い目印） -->\n\n古い文章\n\n<!-- cc-sdd-bootstrap:end -->\n";
 
-test("区画の終わりの目印は installer-core と同じ値", async () => {
-  const { AGENT_SECTION_MARKERS } = await import("../lib/catalog.mjs");
-  assert.equal(SECTION_END_MARKER, AGENT_SECTION_MARKERS.end);
+test("sectionIsCurrent: 文書の末尾が区画の文章と一致すれば真", () => {
+  assert.equal(sectionIsCurrent(SECTION_TEXT, SECTION_TEXT), true);
+  assert.equal(sectionIsCurrent(`利用者の文章\n\n${SECTION_TEXT}`, SECTION_TEXT), true);
 });
 
-test("inspectSection: 区画が無ければ present=false、同じなら stale=false、違えば stale=true", () => {
-  assert.deepEqual(inspectSection("利用者の文章\n", SECTION_TEXT), { present: false, stale: false });
-  assert.deepEqual(inspectSection(`先頭\n${SECTION_TEXT}`, SECTION_TEXT), { present: true, stale: false });
-  assert.deepEqual(inspectSection(`先頭\n${OLD_SECTION}末尾\n`, SECTION_TEXT), { present: true, stale: true });
-  assert.deepEqual(inspectSection(`先頭\n${OLD_SECTION}`.replace(SECTION_END_MARKER, ""), SECTION_TEXT), { present: true, stale: true });
+test("sectionIsCurrent: 末尾の空白・改行と CRLF の違いは無視する", () => {
+  assert.equal(sectionIsCurrent(`先頭\n\n${SECTION_TEXT}\n\n\n`, SECTION_TEXT), true);
+  assert.equal(sectionIsCurrent(`先頭\r\n\r\n${SECTION_TEXT.replace(/\n/g, "\r\n")}`, SECTION_TEXT), true);
+  assert.equal(sectionIsCurrent(`先頭\n\n${SECTION_TEXT}`, SECTION_TEXT.replace(/\n/g, "\r\n")), true);
 });
 
-test("replaceSection: 区画の外を保って区画だけを置き換える。終わりの目印が無ければ末尾まで置き換える", () => {
-  assert.equal(replaceSection(`先頭\n${OLD_SECTION}末尾\n`, SECTION_TEXT), `先頭\n${SECTION_TEXT}末尾\n`);
-  assert.equal(replaceSection(`先頭\n${SECTION_BEGIN_MARKER}\n古い`, SECTION_TEXT), `先頭\n${SECTION_TEXT}`);
+test("sectionIsCurrent: 区画の後ろに追記があれば偽、古い形（目印あり）と区画なしも偽", () => {
+  assert.equal(sectionIsCurrent(`${SECTION_TEXT}\n追記\n`, SECTION_TEXT), false);
+  assert.equal(sectionIsCurrent(`先頭\n\n${OLD_FORM_TEXT}`, SECTION_TEXT), false);
+  assert.equal(sectionIsCurrent("利用者の文章\n", SECTION_TEXT), false);
 });
 
-test("区画が古ければ区画だけ書き直す（rewrite-section）。導入が要る場合は導入を優先する", () => {
-  assert.deepEqual(decideInstall(facts({ sectionStale: { claude: false, codex: false } })), { action: "skip" });
-  assert.deepEqual(decideInstall(facts({ sectionStale: { claude: true, codex: false } })), { action: "rewrite-section", tools: ["claude"] });
-  assert.deepEqual(decideInstall(facts({ sectionStale: { claude: true, codex: true } })), { action: "rewrite-section", tools: ["claude", "codex"] });
-  assert.equal(decideInstall(facts({ sectionStale: { claude: true, codex: true }, sectionPresent: { claude: false, codex: true } })).action, "install");
-  assert.equal(decideInstall(facts({ sectionStale: { claude: true, codex: true }, failure: { present: true, text: "x" } })).action, "install");
-  assert.equal(decideInstall(facts({ sectionStale: { claude: true, codex: true }, state: null })).action, "install");
-  assert.equal(decideInstall(facts({ sectionStale: { claude: true, codex: true }, missingFiles: ["a"] })).action, "install");
-  assert.equal(decideInstall(facts({ sectionStale: { claude: true, codex: true }, lock: { present: true, ageMs: 1 } })).action, "busy");
+test("sectionIsCurrent: 文書が null・空のときは偽。区画の文字の途中からの一致は行の途中なので現行としない", () => {
+  assert.equal(sectionIsCurrent(null, SECTION_TEXT), false);
+  assert.equal(sectionIsCurrent("", SECTION_TEXT), false);
+  assert.equal(sectionIsCurrent(`前置き${SECTION_TEXT}`, SECTION_TEXT), false);
 });
 
-test("区画の書き直しの文言", () => {
-  assert.match(messageSectionRewritten(["claude", "codex"]), /CLAUDE\.md.*AGENTS\.md|区画だけ/);
-  const blocked = messageBlocked({ kind: "section", detail: "書けない" });
-  assert.match(blocked, /書けない/);
-  assert.ok(blocked.includes(RETRY_COMMAND));
+test("sectionIsCurrent: 区画の文章が空なら偽（書き足せないものを現行としない）", () => {
+  assert.equal(sectionIsCurrent("本文\n", ""), false);
 });
 
-test("validateSectionText: 開始と終わりの目印が 1 つずつ正しい順であること", () => {
-  assert.equal(validateSectionText(SECTION_TEXT), null);
-  assert.equal(typeof validateSectionText(`${SECTION_BEGIN_MARKER}\n本文\n`), "string");
-  assert.equal(typeof validateSectionText(`${SECTION_END_MARKER}\n${SECTION_BEGIN_MARKER}\n`), "string");
-  assert.equal(typeof validateSectionText(`${SECTION_BEGIN_MARKER}\n${SECTION_BEGIN_MARKER}\n${SECTION_END_MARKER}\n`), "string");
-  assert.equal(typeof validateSectionText(`${SECTION_BEGIN_MARKER}\n${SECTION_END_MARKER}\n${SECTION_END_MARKER}\n`), "string");
-  assert.equal(typeof validateSectionText("本文のみ"), "string");
+test("区画が現行でなければ入れ直す（reason は section-outdated）。書き直しの判断は返さない", () => {
+  assert.deepEqual(decideInstall(facts({ sectionCurrent: { claude: false, codex: true } })), { action: "install", reason: "section-outdated" });
+  assert.deepEqual(decideInstall(facts({ sectionCurrent: { claude: true, codex: false } })), { action: "install", reason: "section-outdated" });
+  assert.deepEqual(decideInstall(facts({ sectionCurrent: { claude: false, codex: false } })), { action: "install", reason: "section-outdated" });
+});
+
+test("両方の区画が現行なら省く", () => {
+  assert.deepEqual(decideInstall(facts({ sectionCurrent: { claude: true, codex: true } })), { action: "skip" });
+});
+
+test("区画の判定より前段の判定が先に効く（設定・印・失敗・状態・版・道筋）", () => {
+  const outdated = { sectionCurrent: { claude: false, codex: false } };
+  assert.deepEqual(decideInstall(facts({ ...outdated, config: { ok: false, reason: "設定の理由" } })), { action: "fail", reason: "設定の理由" });
+  assert.equal(decideInstall(facts({ ...outdated, lock: { present: true, ageMs: 1 } })).action, "busy");
+  assert.equal(decideInstall(facts({ ...outdated, failure: { present: true, text: "x" } })).reason, "failed");
+  assert.equal(decideInstall(facts({ ...outdated, state: null })).reason, "no-state");
+  assert.equal(decideInstall(facts({ ...outdated, config: { ok: true, config: { ...config, lang: "en" } } })).reason, "config-changed");
+  assert.equal(decideInstall(facts({ ...outdated, missingFiles: [KIRO_SKILL] })).reason, "files-missing");
 });

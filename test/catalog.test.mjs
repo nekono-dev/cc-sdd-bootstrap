@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { catalog, DEPLOY_DIR, CONFIG_PATH, CLAUDE_SETTINGS_PATH, CODEX_HOOKS_PATH, AGENT_SECTION_FILES, AGENT_DOCS } from "../lib/catalog.mjs";
 import { renderDefinitions } from "../lib/agent-definitions.mjs";
 import pkg from "../package.json" with { type: "json" };
@@ -400,5 +401,54 @@ test("区画の節は新しい 3 つだけになり、旧い節の内容（承�
 test("区画の本文は特定の別の仕組みの名前と宣言ファイル名を含まない（6.5）", () => {
   for (const tool of ["claude", "codex"]) {
     assert.doesNotMatch(renderBody(tool), /brw|branch-release-workflow|release-workflow|宣言/i, tool);
+  }
+});
+
+// ---- 区画の目印と「編集しない」案内の撤去（slim-phase3 1.1。要件 2.1〜2.3・3.2） ----
+
+// 区画の目印の行（開始・終了）。行の頭で始まるものを検出する
+const SECTION_MARKER_LINE = /^<!-- cc-sdd-bootstrap:(?:begin|end)/m;
+// 撤去した「編集しない」案内の 2 文（ツールに依らず同じ文）
+const RETIRED_INTRO_SENTENCES = [
+  "This section is written by cc-sdd-bootstrap installs. Do not edit it directly.",
+  `Do not edit \`${DEPLOY_DIR}/\` directly either. Change it by running the install command again, and review the changes with git.`,
+];
+
+test("区画の本文は目印の行（開始・終了）を含まない（2.1）", () => {
+  for (const tool of ["claude", "codex"]) {
+    assert.doesNotMatch(renderBody(tool), SECTION_MARKER_LINE, tool);
+  }
+});
+
+test("区画の最初の節は「作業の前に steering を読む」の 1 文だけで、編集しない案内の 2 文を含まない（2.2）", () => {
+  const intro = catalog.agentSections.find((item) => item.id === "bootstrap-intro");
+  assert.ok(intro, "bootstrap-intro の節が無い");
+  for (const tool of ["claude", "codex"]) {
+    assert.equal(intro[tool], "Before starting work, read the project rules in `.kiro/steering/` (`product.md`, `tech.md`, `structure.md`, and any project documents).", tool);
+    for (const sentence of RETIRED_INTRO_SENTENCES) {
+      assert.equal(renderBody(tool).includes(sentence), false, `${tool}: ${sentence}`);
+    }
+  }
+});
+
+// 変更前の本文の SHA-256（slim-phase3 1.1 の着手時点）。この 2 つの節は 1 文字も変えない
+const BASELINE_SECTION_SHA256 = {
+  "kiro-skills": {
+    claude: "256ffffaa1b01782695ccd1626622a47620111b834570a3a5897fa277733c756",
+    codex: "30aa3117193cf631fbb5ca3a930ad494dabc6af4b4f8094bc56d6e2e56537800",
+  },
+  "subagent-delegation": {
+    claude: "c1b8e5d56b5cb67ba9d2015bdd04606378f22d4eecd2f1b28ee7a1f5f5102984",
+    codex: "131cc08ceb0508c556eb0f27c267ce2c3e138e7a3f34f130427f436b52eb6c40",
+  },
+};
+
+test("kiro-skills・subagent-delegation の節の本文は従来と同一である（2.3）", () => {
+  for (const [id, expected] of Object.entries(BASELINE_SECTION_SHA256)) {
+    const section = catalog.agentSections.find((item) => item.id === id);
+    assert.ok(section, `${id} の節が無い`);
+    for (const tool of ["claude", "codex"]) {
+      assert.equal(createHash("sha256").update(section[tool], "utf8").digest("hex"), expected[tool], `${id} ${tool}`);
+    }
   }
 });

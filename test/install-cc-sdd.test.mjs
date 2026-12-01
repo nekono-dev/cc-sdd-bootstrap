@@ -6,8 +6,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeRepo, runEntry, isolatedEnv } from './helpers/entry-harness.mjs';
-import { FAILURE_RECORD, LOCK_PATH, STATE_PATH, SECTION_BEGIN_MARKER, RETRY_COMMAND, decideInstall } from '../.agent-hooks/cc-sdd-bootstrap/install-rules.mjs';
-import { AGENT_SECTION_MARKERS } from '../lib/catalog.mjs';
+import { FAILURE_RECORD, LOCK_PATH, STATE_PATH, RETRY_COMMAND, decideInstall } from '../.agent-hooks/cc-sdd-bootstrap/install-rules.mjs';
 import { readInstallFacts } from '../.agent-hooks/cc-sdd-bootstrap/install-cc-sdd.mjs';
 
 function prepareComplete(repo) {
@@ -43,11 +42,11 @@ test('既存の失敗記録は内容を読み、記録だけを理由に入れ�
   const repo = makeRepo(); t.after(repo.cleanup);
   repo.putSections();
   prepareComplete(repo);
-  for (const doc of ['CLAUDE.md', 'AGENTS.md']) repo.write(doc, SECTION_BEGIN_MARKER);
+  for (const doc of ['CLAUDE.md', 'AGENTS.md']) repo.write(doc, sectionText(repo, doc));
   repo.write(FAILURE_RECORD, '既存の失敗理由');
   const facts = readInstallFacts(repo.root);
   assert.deepEqual(facts.failure, { present: true, text: '既存の失敗理由' });
-  assert.deepEqual(facts.sectionPresent, { claude: true, codex: true });
+  assert.deepEqual(facts.sectionCurrent, { claude: true, codex: true });
   assert.equal(awaitDecision(facts).reason, 'failed');
   const result = runEntry(repo);
   assert.equal(result.npxCalls.length, 2);
@@ -273,29 +272,29 @@ test('--help は利用手順を表示し、旧引数は使い方と終了コー�
   assert.deepEqual(old.npxCalls, []);
 });
 
-test('両文書の区画の有無を読み取り、片方でも無ければ入れ直す', (t) => {
-  for (const absent of [null, 'CLAUDE.md', 'AGENTS.md']) {
+test('両文書の区画が現行かを読み取り、どちらかが現行でなければ入れ直す', (t) => {
+  for (const outdated of [null, 'CLAUDE.md', 'AGENTS.md']) {
     const repo = makeRepo(); t.after(repo.cleanup);
     prepareComplete(repo);
     for (const doc of ['CLAUDE.md', 'AGENTS.md']) {
-      repo.write(doc, doc === absent ? '標準文書のみ' : `先頭\n${sectionText(repo, doc)}`);
+      repo.write(doc, doc === outdated ? `先頭\n${OLD_FORM_SECTION}` : `先頭\n${sectionText(repo, doc)}`);
     }
     const facts = readInstallFacts(repo.root);
-    assert.deepEqual(facts.sectionPresent, {
-      claude: absent !== 'CLAUDE.md',
-      codex: absent !== 'AGENTS.md',
+    assert.deepEqual(facts.sectionCurrent, {
+      claude: outdated !== 'CLAUDE.md',
+      codex: outdated !== 'AGENTS.md',
     });
-    assert.equal(awaitDecision(facts).action, absent === null ? 'skip' : 'install');
+    assert.equal(awaitDecision(facts).action, outdated === null ? 'skip' : 'install');
     const result = runEntry(repo);
-    assert.equal(result.npxCalls.length, absent === null ? 0 : 2);
+    assert.equal(result.npxCalls.length, outdated === null ? 0 : 2);
   }
 });
 
 test('状態に記録された Codex 側の欠けた道筋を検出し、入れ直しを始める', (t) => {
   const repo = makeRepo(); t.after(repo.cleanup);
   const files = prepareComplete(repo);
-  repo.write('CLAUDE.md', SECTION_BEGIN_MARKER);
-  repo.write('AGENTS.md', SECTION_BEGIN_MARKER);
+  repo.write('CLAUDE.md', OLD_FORM_SECTION);
+  repo.write('AGENTS.md', OLD_FORM_SECTION);
   fs.rmSync(path.join(repo.root, files[1]));
   const facts = readInstallFacts(repo.root);
   assert.deepEqual(facts.missingFiles, [files[1]]);
@@ -327,8 +326,8 @@ test('導入で両ツールを順に揃え、標準文書の末尾に運用区�
   assert.equal(repo.read('.claude/skills/custom/SKILL.md'), '独自スキル');
   assert.equal(repo.read('.agents/skills/custom/SKILL.md'), '独自スキル');
   assert.equal(repo.read('.kiro/specs/custom/spec.md'), '独自仕様');
-  assert.equal(repo.read('CLAUDE.md').split(SECTION_BEGIN_MARKER).length - 1, 1);
-  assert.equal(repo.read('AGENTS.md').split(SECTION_BEGIN_MARKER).length - 1, 1);
+  assert.equal(repo.read('CLAUDE.md'), `guide 3.1.0 ja\n\n${sectionText(repo, 'CLAUDE.md')}`);
+  assert.equal(repo.read('AGENTS.md'), `guide 3.1.0 ja\n\n${sectionText(repo, 'AGENTS.md')}`);
   assert.equal(repo.read(LOCK_PATH), null);
   assert.equal(repo.read(FAILURE_RECORD), null);
   const state = JSON.parse(repo.read(STATE_PATH));
@@ -351,7 +350,7 @@ test('入れ直しのたびに標準文書へ区画を一つだけ足す', (t) =
   assert.equal(retry.npxCalls.length, 2);
   for (const doc of ['CLAUDE.md', 'AGENTS.md']) {
     assert.doesNotMatch(repo.read(doc), /途中で書き換えた/);
-    assert.equal(repo.read(doc).split(SECTION_BEGIN_MARKER).length - 1, 1);
+    assert.equal(repo.read(doc).split(sectionText(repo, doc).trimEnd()).length - 1, 1, doc);
   }
 });
 
@@ -449,10 +448,6 @@ test('設定の読み取り例外は元の理由と修正案内を保つ', (t) =
   }
 });
 
-test('運用区画の開始目印はカタログと一致する', () => {
-  assert.equal(SECTION_BEGIN_MARKER, AGENT_SECTION_MARKERS.begin);
-});
-
 test('旧形式の状態は未記録として入れ直す', (t) => {
   const repo = makeRepo(); t.after(repo.cleanup);
   repo.write(STATE_PATH, JSON.stringify({ format: 1, version: '3.1.0', lang: 'ja', fingerprints: {} }));
@@ -496,253 +491,143 @@ test('両ツールの偽 npx 出力先と標準文書の区画なしを試験土
   assert.ok(fs.existsSync(path.join(repo.root, '.agent-hooks/cc-sdd-bootstrap/agent-section-codex.md')));
 });
 
-// 区画だけの書き直し（subagent-delegation 5.15）
-const OLD_SECTION = `${SECTION_BEGIN_MARKER}\n\n古い文章\n\n${AGENT_SECTION_MARKERS.end}\n`;
+// 運用の区画の判定と書き足し（文書の末尾が区画の文章と一致するかで判定し、目印を持たない）。
+// 試験の区画の文章は実際の配置物に依存させず、この試験の中で決める
+const NEW_SECTION = '## 運用の区画\n\n新しい本文\n';
+const OLD_FORM_SECTION = '<!-- cc-sdd-bootstrap:begin（旧い目印） -->\n\n古い本文\n\n<!-- cc-sdd-bootstrap:end -->\n';
 const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
 
-/** 導入済みで、両文書の区画だけが古い作業場所を作る。区画の外に利用者の文章を置く */
-function prepareStale(repo) {
+/** 試験の導入先の配置物の区画の文章を、目印なしの新しい本文にする */
+function putNewSections(repo) {
+  for (const name of ['agent-section-claude.md', 'agent-section-codex.md']) {
+    repo.write(`.agent-hooks/cc-sdd-bootstrap/${name}`, NEW_SECTION);
+  }
+}
+
+/** 文字列の中に部分文字列が出る回数 */
+function occurrences(text, part) {
+  return text.split(part).length - 1;
+}
+
+/** 導入済み（状態と道筋が揃っている）で、両文書が旧い形の区画を末尾に持つ作業場所 */
+function prepareOldForm(repo) {
   prepareComplete(repo);
-  repo.putSections();
-  for (const doc of ['CLAUDE.md', 'AGENTS.md']) repo.write(doc, `前置き ${doc}\n${OLD_SECTION}後書き ${doc}\n`);
+  putNewSections(repo);
+  for (const doc of ['CLAUDE.md', 'AGENTS.md']) repo.write(doc, `前置き ${doc}\n${OLD_FORM_SECTION}`);
 }
 
-function expectRewritten(repo) {
-  for (const doc of ['CLAUDE.md', 'AGENTS.md']) {
-    assert.equal(repo.read(doc), `前置き ${doc}\n${sectionText(repo, doc).trimEnd()}\n後書き ${doc}\n`, doc);
-  }
-}
-
-function noTempFiles(repo) {
-  assert.deepEqual(fs.readdirSync(repo.root).filter((name) => name.endsWith('.tmp')), []);
-}
-
-test('区画の書き直し: SessionStart は予定だけを知らせ、文書にも npx にも触れない', (t) => {
-  for (const tool of ['claude', 'codex']) {
-    const repo = makeRepo(); t.after(repo.cleanup);
-    prepareStale(repo);
-    const before = { c: repo.read('CLAUDE.md'), a: repo.read('AGENTS.md') };
-    const result = runSessionStart(repo, tool);
-    assert.equal(result.status, 0, result.stderr);
-    const context = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
-    assert.match(context, /区画/);
-    assert.doesNotMatch(context, /最初の入力で導入します/);
-    assert.equal(result.npxLog, '');
-    assert.equal(repo.read('CLAUDE.md'), before.c);
-    assert.equal(repo.read('AGENTS.md'), before.a);
-    assert.equal(repo.read(LOCK_PATH), null);
-  }
-});
-
-test('区画の書き直し: 中身が同じなら省き、違えば入力のフックが区画だけを置き換える', (t) => {
-  const same = makeRepo(); t.after(same.cleanup);
-  prepareComplete(same); same.putSections();
-  for (const doc of ['CLAUDE.md', 'AGENTS.md']) same.write(doc, `前置き\n${sectionText(same, doc)}後書き\n`);
-  const skipped = runPromptHook(same, 'claude');
-  assert.equal(skipped.stdout, '');
-  assert.equal(same.read('CLAUDE.md'), `前置き\n${sectionText(same, 'CLAUDE.md')}後書き\n`);
-
-  const repo = makeRepo(); t.after(repo.cleanup);
-  prepareStale(repo);
-  const stateBefore = repo.read(STATE_PATH);
-  const result = runPromptHook(repo, 'claude', '/kiro-x 続き');
-  assert.equal(result.status, 0, result.stderr);
-  const output = JSON.parse(result.stdout);
-  assert.equal(output.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
-  assert.match(output.hookSpecificOutput.additionalContext, /区画/);
-  assert.match(output.hookSpecificOutput.additionalContext, /\.claude\/skills\/kiro-x\/SKILL\.md/);
-  assert.deepEqual(result.npxCalls, []);
-  expectRewritten(repo);
-  assert.equal(repo.read(STATE_PATH), stateBefore);
-  assert.equal(repo.read(FAILURE_RECORD), null);
-  assert.equal(repo.read(LOCK_PATH), null);
-  noTempFiles(repo);
-  assert.equal(runPromptHook(repo, 'claude').stdout, '');
-});
-
-test('区画の書き直し: 手動のコマンドも区画だけを置き換え、npx を呼ばない', (t) => {
-  const repo = makeRepo(); t.after(repo.cleanup);
-  prepareStale(repo);
-  const result = runEntry(repo);
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.npxCalls, []);
-  assert.match(result.stdout, /区画/);
-  expectRewritten(repo);
-  assert.equal(repo.read(FAILURE_RECORD), null);
-  assert.equal(runEntry(repo).npxCalls.length, 0);
-});
-
-test('区画の書き直し: 終わりの目印が無ければ末尾まで置き換える', (t) => {
-  const repo = makeRepo(); t.after(repo.cleanup);
-  prepareStale(repo);
-  repo.write('CLAUDE.md', `前置き\n${SECTION_BEGIN_MARKER}\n古い`);
-  assert.equal(runEntry(repo).status, 0);
-  assert.equal(repo.read('CLAUDE.md'), `前置き\n${sectionText(repo, 'CLAUDE.md')}`);
-});
-
-test('区画の書き直し: cc-sdd の導入が要る場合は導入を優先する', (t) => {
-  const repo = makeRepo(); t.after(repo.cleanup);
-  prepareStale(repo);
-  repo.write(FAILURE_RECORD, '前回失敗');
-  const result = runEntry(repo);
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.npxCalls.length, 2);
-});
-
-test('区画の書き直しの失敗: 入力を止め、元の文書と失敗の記録なしを保ち、直せば入れ直さず直る', { skip: isRoot }, (t) => {
-  for (const via of ['hook', 'cli']) {
-    const repo = makeRepo(); t.after(() => { fs.chmodSync(repo.root, 0o755); repo.cleanup(); });
-    prepareStale(repo);
-    const before = { c: repo.read('CLAUDE.md'), a: repo.read('AGENTS.md') };
-    fs.chmodSync(repo.root, 0o555);
-    const failed = via === 'hook' ? runPromptHook(repo, 'claude') : runEntry(repo);
-    if (via === 'hook') {
-      assert.equal(failed.status, 0, failed.stderr);
-      const text = stopNotice(JSON.parse(failed.stdout), '最初の依頼');
-      assert.match(text, /区画/);
-      assert.ok(text.includes(RETRY_COMMAND));
-    } else {
-      assert.equal(failed.status, 1);
-      assert.match(failed.stdout, /区画/);
-    }
-    assert.deepEqual(failed.npxCalls, []);
-    assert.equal(repo.read('CLAUDE.md'), before.c);
-    assert.equal(repo.read('AGENTS.md'), before.a);
-    assert.ok(repo.read('CLAUDE.md').includes(SECTION_BEGIN_MARKER));
-    assert.equal(repo.read(FAILURE_RECORD), null);
-    assert.equal(repo.read(LOCK_PATH), null);
-    fs.chmodSync(repo.root, 0o755);
-    noTempFiles(repo);
-    const fixed = via === 'hook' ? runPromptHook(repo, 'claude') : runEntry(repo);
-    assert.equal(fixed.status, 0, fixed.stderr);
-    assert.deepEqual(fixed.npxCalls, []);
-    expectRewritten(repo);
-    assert.equal(repo.read(FAILURE_RECORD), null);
-  }
-});
-
-test('区画の書き直し: 片方の文書だけ書き直された状態からも、次の実行で残りが直る', (t) => {
-  const repo = makeRepo(); t.after(repo.cleanup);
-  prepareStale(repo);
-  repo.write('CLAUDE.md', `前置き CLAUDE.md\n${sectionText(repo, 'CLAUDE.md').trimEnd()}\n後書き CLAUDE.md\n`);
-  const facts = readInstallFacts(repo.root);
-  assert.deepEqual(awaitDecision(facts), { action: 'rewrite-section', tools: ['codex'] });
-  const result = runPromptHook(repo, 'codex');
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.npxCalls, []);
-  expectRewritten(repo);
-  assert.equal(repo.read(FAILURE_RECORD), null);
-});
-
-test('区画の書き直し: 両方の入口を同時に動かしても片方だけが書き直し、入れ直しも失敗の記録もない', async (t) => {
-  const repo = makeRepo(); t.after(repo.cleanup);
-  prepareStale(repo);
-  const logPath = path.join(repo.fakeBin, `npx-calls-rewrite-race-${process.pid}-${Date.now()}.jsonl`);
-  const run = (args) => new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [repo.entry, ...args], {
-      cwd: repo.root, env: { ...isolatedEnv(repo), PATH: `${repo.fakeBin}${path.delimiter}${process.env.PATH ?? ''}`, FAKE_NPX_LOG: logPath },
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    let stdout = '';
-    child.stdout.setEncoding('utf8').on('data', (chunk) => stdout += chunk);
-    child.on('error', reject);
-    child.on('close', (status) => resolve({ status, stdout }));
-    child.stdin.end(JSON.stringify({ prompt: '並行' }));
-  });
-  const results = await Promise.all([run(['user-prompt-submit', '--tool', 'claude']), run([])]);
-  expectRewritten(repo);
-  assert.equal(results.filter(({ stdout }) => /書き直/.test(stdout)).length, 1);
-  assert.equal(fs.existsSync(logPath), false);
-  assert.equal(repo.read(FAILURE_RECORD), null);
-  assert.equal(repo.read(LOCK_PATH), null);
-  noTempFiles(repo);
-});
-
-/** 試験用の先読みモジュール: 一時ファイルの書き込み・後片付けの失敗、導入中の印を取った直後の状態変更を作る */
+/** 標準文書の書き足しの失敗を起こす。install-cc-sdd の標準文書（CLAUDE.md）への書き込みだけを失敗させる（npx は通す） */
 function writePreload(repo) {
   const file = path.join(repo.fakeBin, 'preload.mjs');
   fs.writeFileSync(file, `
 import fs from 'node:fs';
-const realWrite = fs.writeFileSync, realRm = fs.rmSync, realOpen = fs.openSync;
-const isTmp = (p) => typeof p === 'string' && p.endsWith('.tmp');
-if (process.env.PRELOAD_TMP_FAIL === '1') {
-  fs.writeFileSync = (p, ...rest) => { if (isTmp(p)) throw Object.assign(new Error('EIO: 試験の書き込み失敗'), { code: 'EIO' }); return realWrite(p, ...rest); };
-  fs.rmSync = (p, ...rest) => { if (isTmp(p)) throw Object.assign(new Error('EIO: 試験の後片付け失敗'), { code: 'EIO' }); return realRm(p, ...rest); };
-}
-if (process.env.PRELOAD_AFTER_LOCK) {
-  fs.openSync = (p, flags, ...rest) => {
-    const fd = realOpen(p, flags, ...rest);
-    if (typeof p === 'string' && p.endsWith('cc-sdd-install.lock') && flags === 'wx') {
-      if (process.env.PRELOAD_AFTER_LOCK === 'install') realWrite(p.replace(/cc-sdd-install\\.lock$/, 'cc-sdd-install.failed'), '印の取得後に失敗の記録');
-      if (process.env.PRELOAD_AFTER_LOCK === 'fail') realWrite(p.replace(/\\.cache\\/cc-sdd-install\\.lock$/, '.cc-sdd-bootstrap.json'), '{broken');
-    }
-    return fd;
+const realWrite = fs.writeFileSync;
+if (process.env.PRELOAD_DOC_WRITE_FAIL === '1' && (process.argv[1] ?? '').endsWith('install-cc-sdd.mjs')) {
+  fs.writeFileSync = (p, ...rest) => {
+    if (typeof p === 'string' && p.endsWith('CLAUDE.md')) throw Object.assign(new Error('EIO: 試験の書き込み失敗'), { code: 'EIO' });
+    return realWrite(p, ...rest);
   };
 }
 `);
   return `--import=${file}`;
 }
 
-test('区画の書き直しの失敗: 一時ファイルの後片付けも失敗しても導入の失敗の記録を作らない', (t) => {
-  for (const via of ['hook', 'cli']) {
+test('古い形の区画の文書は次の入力で cc-sdd を入れ直し、目印なしの区画を末尾に一つ書き足す', (t) => {
+  const repo = makeRepo(); t.after(repo.cleanup);
+  prepareOldForm(repo);
+  const result = runPromptHook(repo, 'claude', '/kiro-x 続き');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.npxCalls.length, 2);
+  assert.match(JSON.parse(result.stdout).hookSpecificOutput.additionalContext, /導入しました/);
+  // cc-sdd が標準文書を作り直し、空行を 1 つ挟んで区画を一つ書き足す（旧い形の残りは無い）
+  assert.equal(repo.read('CLAUDE.md'), `guide 3.1.0 ja\n\n${NEW_SECTION}`);
+  assert.equal(repo.read('AGENTS.md'), `guide 3.1.0 ja\n\n${NEW_SECTION}`);
+  for (const doc of ['CLAUDE.md', 'AGENTS.md']) {
+    assert.equal(occurrences(repo.read(doc), NEW_SECTION.trimEnd()), 1, doc);
+    assert.doesNotMatch(repo.read(doc), /<!-- cc-sdd-bootstrap:/, doc);
+  }
+  assert.equal(repo.read(FAILURE_RECORD), null);
+  assert.equal(repo.read(LOCK_PATH), null);
+  // 移行の後は現行なので、もう入れ直さない
+  const again = runPromptHook(repo, 'claude');
+  assert.equal(again.stdout, '');
+  assert.deepEqual(again.npxCalls, []);
+});
+
+test('現行の区画を末尾に持つ文書は、前に利用者の文章があっても入れ直さない', (t) => {
+  const repo = makeRepo(); t.after(repo.cleanup);
+  prepareComplete(repo);
+  putNewSections(repo);
+  for (const doc of ['CLAUDE.md', 'AGENTS.md']) repo.write(doc, `利用者の前置き\n\n${NEW_SECTION}`);
+  const result = runPromptHook(repo, 'claude');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.deepEqual(result.npxCalls, []);
+  assert.equal(repo.read('CLAUDE.md'), `利用者の前置き\n\n${NEW_SECTION}`);
+});
+
+test('区画の後ろに追記があれば入れ直し、区画は一つだけに戻る', (t) => {
+  const repo = makeRepo(); t.after(repo.cleanup);
+  prepareComplete(repo);
+  putNewSections(repo);
+  for (const doc of ['CLAUDE.md', 'AGENTS.md']) repo.write(doc, `${NEW_SECTION}\n利用者の追記\n`);
+  const result = runEntry(repo);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.npxCalls.length, 2);
+  assert.equal(repo.read('CLAUDE.md'), `guide 3.1.0 ja\n\n${NEW_SECTION}`);
+  assert.equal(repo.read('AGENTS.md'), `guide 3.1.0 ja\n\n${NEW_SECTION}`);
+});
+
+test('区画が古いときの SessionStart は最初の入力で導入すると知らせ、文書にも npx にも触れない', (t) => {
+  for (const tool of ['claude', 'codex']) {
     const repo = makeRepo(); t.after(repo.cleanup);
-    prepareStale(repo);
+    prepareOldForm(repo);
     const before = repo.read('CLAUDE.md');
-    const env = { NODE_OPTIONS: writePreload(repo), PRELOAD_TMP_FAIL: '1' };
-    const failed = via === 'hook' ? runPromptHook(repo, 'claude', '依頼', { env }) : runEntry(repo, [], { env });
-    if (via === 'hook') stopNotice(JSON.parse(failed.stdout));
-    else assert.equal(failed.status, 1);
-    assert.deepEqual(failed.npxCalls, []);
+    const result = runSessionStart(repo, tool);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(JSON.parse(result.stdout).hookSpecificOutput.additionalContext, /最初の入力で導入します/);
+    assert.equal(result.npxLog, '');
     assert.equal(repo.read('CLAUDE.md'), before);
-    assert.equal(repo.read(FAILURE_RECORD), null);
-    assert.equal(repo.read(LOCK_PATH), null);
   }
 });
 
-test('区画の書き直し: 印を取った後の再判定が導入・失敗なら、成功扱いにせず各入口の扱いに回す', (t) => {
-  // install: 導入に回る
+test('区画の書き足しに失敗したら、理由と再試行のコマンドを示して入力を止め、直せば次の入力で通る', (t) => {
   for (const via of ['hook', 'cli']) {
     const repo = makeRepo(); t.after(repo.cleanup);
-    prepareStale(repo);
-    const env = { NODE_OPTIONS: writePreload(repo), PRELOAD_AFTER_LOCK: 'install' };
-    const result = via === 'hook' ? runPromptHook(repo, 'claude', '依頼', { env }) : runEntry(repo, [], { env });
-    assert.equal(result.status, 0, `${via} ${result.stderr} ${result.stdout}`);
-    assert.equal(result.npxCalls.length, 2, `${via}: 導入が走る`);
-    assert.equal(repo.read(FAILURE_RECORD), null);
-  }
-  // fail: 止めて理由を示す
-  for (const via of ['hook', 'cli']) {
-    const repo = makeRepo(); t.after(repo.cleanup);
-    prepareStale(repo);
-    const env = { NODE_OPTIONS: writePreload(repo), PRELOAD_AFTER_LOCK: 'fail' };
-    const result = via === 'hook' ? runPromptHook(repo, 'claude', '依頼', { env }) : runEntry(repo, [], { env });
+    prepareOldForm(repo);
+    const env = { NODE_OPTIONS: writePreload(repo), PRELOAD_DOC_WRITE_FAIL: '1' };
+    const failed = via === 'hook' ? runPromptHook(repo, 'claude', '依頼', { env }) : runEntry(repo, [], { env });
     if (via === 'hook') {
-      const out = JSON.parse(result.stdout);
-      assert.match(stopNotice(out, '依頼'), /JSON/);
+      assert.equal(failed.status, 0, failed.stderr);
+      const text = stopNotice(JSON.parse(failed.stdout), '依頼');
+      assert.match(text, /CLAUDE\.md に運用の区画を書けません/);
+      assert.ok(text.includes(RETRY_COMMAND));
     } else {
-      assert.equal(result.status, 1);
-      assert.match(result.stdout, /JSON/);
-      assert.doesNotMatch(result.stdout, /揃っている/);
+      assert.equal(failed.status, 1);
+      assert.match(failed.stdout, /CLAUDE\.md に運用の区画を書けません/);
+      assert.ok(failed.stdout.includes(RETRY_COMMAND));
     }
-    assert.deepEqual(result.npxCalls, []);
+    assert.match(repo.read(FAILURE_RECORD), /運用の区画を書けません/);
+    assert.equal(repo.read(LOCK_PATH), null);
+    const fixed = via === 'hook' ? runPromptHook(repo, 'claude') : runEntry(repo);
+    assert.equal(fixed.status, 0, fixed.stderr);
+    assert.equal(repo.read('CLAUDE.md'), `guide 3.1.0 ja\n\n${NEW_SECTION}`);
+    assert.equal(repo.read(FAILURE_RECORD), null);
   }
 });
 
-test('区画の書き直し: 終わりの目印の無い配置物の文章では書き直さず、原文を保って止める', (t) => {
-  for (const via of ['hook', 'cli']) {
-    const repo = makeRepo(); t.after(repo.cleanup);
-    prepareStale(repo);
-    repo.write('.agent-hooks/cc-sdd-bootstrap/agent-section-claude.md', `${SECTION_BEGIN_MARKER}\n\n終わりの目印なし\n`);
-    const before = { c: repo.read('CLAUDE.md'), a: repo.read('AGENTS.md') };
-    const result = via === 'hook' ? runPromptHook(repo, 'claude') : runEntry(repo);
-    if (via === 'hook') stopNotice(JSON.parse(result.stdout));
-    else assert.equal(result.status, 1);
-    assert.deepEqual(result.npxCalls, []);
-    assert.equal(repo.read('CLAUDE.md'), before.c);
-    assert.equal(repo.read('AGENTS.md'), before.a);
-    assert.equal(repo.read(FAILURE_RECORD), null);
-    assert.equal(repo.read(LOCK_PATH), null);
-  }
+test('区画の文章が空なら書き足さず、導入の失敗として記録して入力を止める', (t) => {
+  const repo = makeRepo(); t.after(repo.cleanup);
+  prepareComplete(repo);
+  putNewSections(repo);
+  repo.write('.agent-hooks/cc-sdd-bootstrap/agent-section-claude.md', '');
+  const result = runPromptHook(repo, 'claude', '依頼');
+  assert.equal(result.status, 0, result.stderr);
+  const text = stopNotice(JSON.parse(result.stdout), '依頼');
+  assert.match(text, /agent-section-claude\.md に運用の区画がありません/);
+  assert.ok(text.includes(RETRY_COMMAND));
+  assert.match(repo.read(FAILURE_RECORD), /運用の区画がありません/);
+  assert.equal(repo.read(LOCK_PATH), null);
 });
 
 // --- 承認の記録（タスク 4.3）: 引数なしの導入の成功後に書き、フックの経路では書かない ---
@@ -874,7 +759,8 @@ test('install-cc-sdd を起動するすべての試験は isolatedEnv を通す'
   // この試験より前の行だけを見る（この試験自身の検索文字列には一致させない）
   const self = lines.findIndex((line) => line.includes('install-cc-sdd を起動するすべての試験'));
   const launches = lines.flatMap((line, i) => (i < self && /\[repo\.entry[,\]]/.test(line) ? [i] : []));
-  assert.ok(launches.length >= 4, `起動の箇所が見つかりません: ${launches.length}`);
+  // 書き直しの経路の試験を消したため、起動の箇所は 3 件（セッション開始・最初の入力の補助関数と同時入力の試験）になる
+  assert.ok(launches.length >= 3, `起動の箇所が見つかりません: ${launches.length}`);
   for (const i of launches) {
     const block = lines.slice(i, i + 4).join('\n');
     assert.match(block, /isolatedEnv\(/, `${i + 1} 行目の起動が isolatedEnv を通していません`);

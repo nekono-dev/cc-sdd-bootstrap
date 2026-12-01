@@ -431,23 +431,3 @@ test("適用の途中で失敗した update は終了コード 1 で、既存の
     fs.chmodSync(blocked, 0o755);
   }
 });
-
-test("init の区画を導入側の置き換えに通すと、両文書に新しい 3 つの節の内容が入り、feasibility・作業ブランチの内容は入らない（1.1・2.2・4.2）", async (t) => {
-  const root = temporary(t);
-  const iso = codexIsolation(t);
-  assert.equal(await runCli(["init"], io(root, iso).value), 0);
-  const rules = await import("../.agent-hooks/cc-sdd-bootstrap/install-rules.mjs");
-  // 区画の目印だけがある文書（導入の前の空の区画）を、配置物の区画で置き換える
-  const doc = `利用者の文書\n\n${rules.SECTION_BEGIN_MARKER}\n${rules.SECTION_END_MARKER}\n`;
-  const sections = {
-    claude: fs.readFileSync(path.join(root, ".agent-hooks/cc-sdd-bootstrap/agent-section-claude.md"), "utf8"),
-    codex: fs.readFileSync(path.join(root, ".agent-hooks/cc-sdd-bootstrap/agent-section-codex.md"), "utf8"),
-  };
-  for (const tool of ["claude", "codex"]) {
-    assert.equal(rules.validateSectionText(sections[tool]), null, tool);
-    const written = rules.replaceSection(doc, sections[tool]);
-    assert.ok(written.startsWith("利用者の文書"), tool);
-    for (const phrase of [".kiro/steering/", "SKILL.md", "--role"]) assert.ok(written.includes(phrase), `${tool}: ${phrase}`);
-    assert.doesNotMatch(written, /brw|branch-release-workflow|feasibility|workflow\.prAfterValidate/, tool);
-  }
-});

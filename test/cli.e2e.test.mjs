@@ -315,20 +315,38 @@ function stageStaleInstall(root) {
   fs.writeFileSync(path.join(root, ".cache/cc-sdd-install.state.json"), `${JSON.stringify({ format: 2, version: "3.1.0", lang: "ja", files: [] })}\n`);
 }
 
-/** 次の入力時のフック（user-prompt-submit）を動かす。区画の書き換えはこのフックが行う */
-function runPromptHook(root, tool) {
+/** 次の入力時のフック（user-prompt-submit）を動かす。区画の移行はこのフックの導入が行う */
+function runPromptHook(root, tool, env) {
   return spawnSync(process.execPath, [path.join(root, ".agent-hooks/cc-sdd-bootstrap/install-cc-sdd.mjs"), "user-prompt-submit", "--tool", tool], {
     cwd: root,
     encoding: "utf8",
     input: JSON.stringify({ prompt: "確認" }),
-    env: isolationOf(root).env,
+    env,
   });
+}
+
+/**
+ * フックの導入で本物の npx（通信）を呼ばないための偽の npx の環境。
+ * 標準文書を cc-sdd 本体の書き出しに見立てて作り直すだけで、区画は導入のフックが書き足す。
+ */
+function fakeNpxEnv(t, root) {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "cli-e2e-npx-"));
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(bin, "npx"), [
+    "#!/bin/sh",
+    'case "$*" in',
+    "  *--claude-skills*) printf '# 標準の Claude 文書\\n' > CLAUDE.md ;;",
+    "  *) printf '# 標準の Codex 文書\\n' > AGENTS.md ;;",
+    "esac",
+    "",
+  ].join("\n"), { mode: 0o755 });
+  return { ...isolationOf(root).env, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}` };
 }
 
 /** 出力の中で、指定の書き出しで始まる行（無ければ空文字） */
 const lineStarting = (text, prefix) => text.split("\n").find((line) => line.startsWith(prefix)) ?? "";
 
-test("旧い導入先に update を適用すると、feasibility の登録と配置物が外れ、利用者のフックが残り、外したものが表示される", (t) => {
+test("旧い導入先に update を適用すると、feasibility の登録と配置物が外れ、利用者のフックが残り、外したものが表示される。次の入力の導入のフックで区画が目印なしの新しい本文に移る", (t) => {
   const root = temporary(t);
   const initialized = runOrSkip(t, root, ["init"]);
   if (!initialized) return;
@@ -364,8 +382,9 @@ test("旧い導入先に update を適用すると、feasibility の登録と配
 
   // 区画: update だけでは書き換わらない（対照）。次の入力時のフックが新しい本文へ書き換える
   assert.ok(fs.readFileSync(path.join(root, "CLAUDE.md"), "utf8").includes(OLD_SECTION_BODY));
+  const hookEnv = fakeNpxEnv(t, root);
   for (const tool of ["claude", "codex"]) {
-    const hooked = runPromptHook(root, tool);
+    const hooked = runPromptHook(root, tool, hookEnv);
     if (hooked.error) {
       t.skip(`子プロセスを起動できません: ${hooked.error.code}`);
       return;
@@ -377,11 +396,12 @@ test("旧い導入先に update を適用すると、feasibility の登録と配
     "AGENTS.md": fs.readFileSync(path.join(root, ".agent-hooks/cc-sdd-bootstrap/agent-section-codex.md"), "utf8"),
   };
   for (const [doc, section] of Object.entries(expected)) {
+    const heading = doc === "CLAUDE.md" ? "# 標準の Claude 文書" : "# 標準の Codex 文書";
     const text = fs.readFileSync(path.join(root, doc), "utf8");
-    assert.ok(text.includes(section.trimEnd()), `${doc} の区画が新しい本文になっていません`);
+    // 導入のフックが標準文書を作り直し、空行を 1 つ挟んで目印なしの区画を一つ書き足す
+    assert.equal(text, `${heading}\n\n${section}`, `${doc} が新しい区画の形になっていません`);
+    assert.ok(!text.includes(SECTION_BEGIN) && !text.includes(SECTION_END), `${doc} に目印が残っています`);
     assert.ok(!text.includes("feasibility"), `${doc} に feasibility が残っています`);
-    assert.ok(text.startsWith(doc === "CLAUDE.md" ? "# 標準の Claude 文書" : "# 標準の Codex 文書"), `${doc} の標準の部分が消えています`);
-    assert.equal(text.split(SECTION_BEGIN).length - 1, 1, `${doc} の開始の目印が 1 つではありません`);
   }
 
   // 再実行: 差分が無ければ変更は無い
