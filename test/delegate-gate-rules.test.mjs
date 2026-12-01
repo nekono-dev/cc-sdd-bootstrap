@@ -9,6 +9,14 @@ import {
   recordResult,
   decideLaunch,
   messageDeny,
+  parseAgent,
+  serializeAgent,
+  planPrune,
+  agentTime,
+  agentsDir,
+  agentFile,
+  isAgentId,
+  AGENT_TTL_MS,
   recordPath,
 } from "../.agent-hooks/cc-sdd-bootstrap/delegate-gate-rules.mjs";
 
@@ -59,11 +67,11 @@ test("文字列でない値は対象にしない", () => {
 test("記録が無い（null・空）なら委任を先にとして拒否する", () => {
   assert.deepEqual(
     decideLaunch({ role: "review", records: null, now: NOW }),
-    { allow: false, reason: messageDeny("review", "none") },
+    { allow: false, kind: "none", reason: messageDeny("review", "none") },
   );
   assert.deepEqual(
     decideLaunch({ role: "review", records: Object.create(null), now: NOW }),
-    { allow: false, reason: messageDeny("review", "none") },
+    { allow: false, kind: "none", reason: messageDeny("review", "none") },
   );
 });
 
@@ -71,7 +79,7 @@ test("別の役割の失敗の記録は無関係で、拒否する", () => {
   const records = withRecord("claude", "investigate", NOW - 1000, 2);
   assert.deepEqual(
     decideLaunch({ role: "review", records, now: NOW }),
-    { allow: false, reason: messageDeny("review", "none") },
+    { allow: false, kind: "none", reason: messageDeny("review", "none") },
   );
 });
 
@@ -79,7 +87,7 @@ test("codex の記録は無関係で、claude の起動を許可しない", () =
   const records = withRecord("codex", "review", NOW - 1000, 2);
   assert.deepEqual(
     decideLaunch({ role: "review", records, now: NOW }),
-    { allow: false, reason: messageDeny("review", "none") },
+    { allow: false, kind: "none", reason: messageDeny("review", "none") },
   );
 });
 
@@ -105,7 +113,7 @@ test("30 分を 1 ミリ秒超えた失敗は記録なし扱いで拒否する�
   const records = withRecord("claude", "debug", NOW - WINDOW_MS - 1, 1);
   assert.deepEqual(
     decideLaunch({ role: "debug", records, now: NOW }),
-    { allow: false, reason: messageDeny("debug", "none") },
+    { allow: false, kind: "none", reason: messageDeny("debug", "none") },
   );
 });
 
@@ -113,7 +121,7 @@ test("最新が成功（期限内）なら拒否し、succeeded の文面を返�
   const records = withRecord("claude", "review", NOW - 1000, 0);
   assert.deepEqual(
     decideLaunch({ role: "review", records, now: NOW }),
-    { allow: false, reason: messageDeny("review", "succeeded") },
+    { allow: false, kind: "succeeded", reason: messageDeny("review", "succeeded") },
   );
 });
 
@@ -121,7 +129,7 @@ test("期限を過ぎた成功は記録なし扱いで拒否し、none の文面
   const records = withRecord("claude", "review", NOW - WINDOW_MS - 1, 0);
   assert.deepEqual(
     decideLaunch({ role: "review", records, now: NOW }),
-    { allow: false, reason: messageDeny("review", "none") },
+    { allow: false, kind: "none", reason: messageDeny("review", "none") },
   );
 });
 
@@ -312,4 +320,59 @@ test("recordPath は tmpdir 配下の cc-sdd-bootstrap-delegate と 64 桁の 16
   const file = recordPath(tmp, "/repo/a");
   assert.equal(path.dirname(file), path.join(tmp, "cc-sdd-bootstrap-delegate"));
   assert.match(path.basename(file), /^[0-9a-f]{64}\.json$/);
+});
+
+// ---- 担当の記録（再開の取り締まり。要件 8） ----
+
+test("再開の文面は「再開」を使い、コマンドを 1 件示す", () => {
+  const text = messageDeny("review", "none", "resume");
+  assert.equal(text.split("\n").length, 3);
+  assert.match(text, /再開/);
+  assert.ok(!text.includes("起動できません"));
+  assert.equal(messageDeny("review", "none"), messageDeny("review", "none", "launch"));
+  assert.throws(() => messageDeny("review", "none", "x"), TypeError);
+});
+
+test("担当の記録（1 件）: 往復と検証（壊れた形・未知の役割・未来の時刻は ok:false）", () => {
+  const now = 1_000_000;
+  const parsed = parseAgent(serializeAgent("review", now), now);
+  assert.deepEqual(parsed, { ok: true, role: "review", at: now });
+  for (const bad of ["{", "[]", '{"version":2,"role":"review","at":1}', '{"version":1,"role":"implement","at":1}',
+    `{"version":1,"role":"review","at":${now + 1}}`, '{"version":1,"role":"review","at":1.5}', '{"version":1,"at":1}']) {
+    assert.equal(parseAgent(bad, now).ok, false, bad);
+  }
+  assert.throws(() => parseAgent("{}", "x"), TypeError);
+  assert.throws(() => serializeAgent("implement", 1), TypeError);
+  assert.throws(() => serializeAgent("review", 1.5), TypeError);
+});
+
+test("識別子はファイル名にしてよい形だけ（道筋の走査を防ぐ）", () => {
+  for (const ok of ["af5a4e2c3bf368d86", "a", "A_b-9"]) assert.equal(isAgentId(ok), true, ok);
+  for (const bad of ["", "../x", "a/b", "a.b", "a b", 5, null, undefined, "x".repeat(101)]) assert.equal(isAgentId(bad), false, String(bad));
+  assert.equal(agentFile("/d", "../x"), null);
+  assert.equal(agentFile("/d", "ag1"), "/d/ag1.json");
+});
+
+test("取り除く記録: 24 時間を超えたものだけ。新しい・未来・同時刻の記録や、件数が多くても消えない", () => {
+  const now = 10 * AGENT_TTL_MS;
+  assert.deepEqual(planPrune([
+    { name: "old.json", at: now - AGENT_TTL_MS - 1 },
+    { name: "edge.json", at: now - AGENT_TTL_MS },
+    { name: "broken.json", at: null },
+    { name: "new.json", at: now },
+    { name: "future.json", at: now + 5000 },
+    { name: "x.1.tmp", at: now - 10 },
+  ], now).sort(), ["broken.json", "old.json"]);
+  const many = Array.from({ length: 500 }, (_, i) => ({ name: `id${i}.json`, at: now - 1000 + i }));
+  assert.deepEqual(planPrune(many, now), []);
+});
+
+test("担当の記録の置き場は委任の記録と同じ階層", () => {
+  assert.match(agentsDir("/t", "/r"), /cc-sdd-bootstrap-delegate\/[0-9a-f]{64}\.agents$/);
+});
+
+test("agentTime: 形が記録なら（未来でも）時刻を返し、そうでなければ null", () => {
+  assert.equal(agentTime('{"version":1,"role":"review","at":123}'), 123);
+  assert.equal(agentTime(serializeAgent("debug", 9_999_999_999_999)), 9_999_999_999_999);
+  for (const bad of ["{", "[]", "null", '{"at":1.5}', '{"at":-1}', '{"at":"1"}']) assert.equal(agentTime(bad), null, bad);
 });

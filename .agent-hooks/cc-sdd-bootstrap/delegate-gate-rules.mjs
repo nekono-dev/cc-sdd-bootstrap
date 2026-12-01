@@ -113,17 +113,17 @@ export function recordResult(records, from, role, entry) {
 export function decideLaunch({ role, records, now }) {
   const entry = own(own(records, "claude"), role);
   if (entry === undefined) {
-    return { allow: false, reason: messageDeny(role, "none") };
+    return { allow: false, kind: "none", reason: messageDeny(role, "none") };
   }
 
   if (entry.at > now) {
     return { allow: true, indeterminate: true };
   }
   if (now - entry.at > WINDOW_MS) {
-    return { allow: false, reason: messageDeny(role, "none") };
+    return { allow: false, kind: "none", reason: messageDeny(role, "none") };
   }
   if (entry.code === 0) {
-    return { allow: false, reason: messageDeny(role, "succeeded") };
+    return { allow: false, kind: "succeeded", reason: messageDeny(role, "succeeded") };
   }
   return { allow: true };
 }
@@ -132,7 +132,7 @@ export function decideLaunch({ role, records, now }) {
  * 拒否の文面。
  * 1 行目: 結論、2 行目: 実行する委任のコマンド 1 件、3 行目: 戻れる条件。
  */
-export function messageDeny(role, kind) {
+export function messageDeny(role, kind, action = "launch") {
   if (!ROLES.includes(role)) throw new TypeError(`役割が不正です: ${role}`);
   let conclusion;
   if (kind === "none") {
@@ -142,8 +142,15 @@ export function messageDeny(role, kind) {
   } else {
     throw new TypeError(`種類が不正です: ${kind}`);
   }
+  if (action === "resume") {
+    conclusion = conclusion.replace("この定義は今は起動できません", "この担当への再開は今はできません");
+  } else if (action !== "launch") {
+    throw new TypeError(`動作が不正です: ${action}`);
+  }
   const command = `node .agent-hooks/cc-sdd-bootstrap/delegate.mjs --from claude --role ${role} --instructions <指示ファイル>`;
-  const fallback = "委任が使えない（終了コードが 0 以外）ときだけ、この定義を起動できます。";
+  const fallback = action === "resume"
+    ? "委任が使えない（終了コードが 0 以外）ときだけ、この担当を再開できます。"
+    : "委任が使えない（終了コードが 0 以外）ときだけ、この定義を起動できます。";
   return [conclusion, command, fallback].join("\n");
 }
 
@@ -151,4 +158,74 @@ export function messageDeny(role, kind) {
 export function recordPath(tmpdir, root) {
   const hash = createHash("sha256").update(root).digest("hex");
   return path.join(tmpdir, "cc-sdd-bootstrap-delegate", `${hash}.json`);
+}
+
+// ---- 起動済みの担当（agentId）の記録。再開（SendMessage）の判定に使う ----
+// 担当ごとに 1 ファイル（<sha256(root)>.agents/<agentId>.json）。読み・更新・書きが無いので、並行しても識別子を失わない。
+
+/** 担当の記録を残す期間（24 時間） */
+export const AGENT_TTL_MS = 24 * 60 * 60 * 1000;
+
+// ファイル名にしてよい識別子（道筋の走査を防ぐ）
+const AGENT_ID = /^[A-Za-z0-9_-]{1,100}$/;
+export const isAgentId = (id) => typeof id === "string" && AGENT_ID.test(id);
+
+/** 担当の記録の置き場（ディレクトリ）。委任の記録と同じ階層 */
+export function agentsDir(tmpdir, root) {
+  const hash = createHash("sha256").update(root).digest("hex");
+  return path.join(tmpdir, "cc-sdd-bootstrap-delegate", `${hash}.agents`);
+}
+
+/** 識別子の記録ファイルの道筋。識別子が不正なら null */
+export function agentFile(dir, id) {
+  return isAgentId(id) ? path.join(dir, `${id}.json`) : null;
+}
+
+/** 1 件の記録の文字列。{ version: 1, role, at }（インデント 2・末尾改行 1 つ） */
+export function serializeAgent(role, at) {
+  if (!ROLES.includes(role)) throw new TypeError(`役割が不正です: ${role}`);
+  if (!Number.isInteger(at) || at < 0) throw new TypeError("時刻（整数のミリ秒）が必要です");
+  return `${JSON.stringify({ version: 1, role, at }, null, 2)}\n`;
+}
+
+/**
+ * 1 件の記録を検証して読む。壊れた JSON・版が 1 でない・不明な役割・整数でない時刻・
+ * 未来の時刻（at > now）は ok:false。
+ */
+export function parseAgent(text, now) {
+  if (!Number.isInteger(now)) throw new TypeError("現在時刻（整数のミリ秒）が必要です");
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return { ok: false };
+  }
+  if (!isPlainObject(data) || data.version !== 1 || !ROLES.includes(data.role)
+    || !Number.isInteger(data.at) || data.at < 0 || data.at > now) return { ok: false };
+  return { ok: true, role: data.role, at: data.at };
+}
+
+/**
+ * 取り除くかどうかの判定に使う、記録の時刻を返す。形が記録でなければ null。
+ * 未来の時刻でも値を返す（判定の途中で、別のプロセスが書いた新しい記録を、不正として消さないため）。
+ */
+export function agentTime(text) {
+  try {
+    const data = JSON.parse(text);
+    return isPlainObject(data) && Number.isInteger(data.at) && data.at >= 0 ? data.at : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 取り除く記録の名前を返す。entries は { name, at } の並び（at は記録の時刻。読めない記録・一時ファイルは、
+ * 呼び出し側がファイルの更新時刻を入れる＝新しいものは残り、古いものだけ落ちる）。
+ * 24 時間より古いものだけを落とす。件数の上限は設けない: 新しく書かれた記録は期限に当たらないので、
+ * 並行する書き込みと取り除きが競合しない。
+ */
+export function planPrune(entries, now) {
+  return entries
+    .filter((entry) => !Number.isInteger(entry.at) || now - entry.at > AGENT_TTL_MS)
+    .map((entry) => entry.name);
 }

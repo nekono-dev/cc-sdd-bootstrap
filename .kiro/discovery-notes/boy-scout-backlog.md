@@ -39,7 +39,7 @@
   - `.kiro/steering/roadmap.md` の Constraints（47 行目）: 設計の承認前に PoC で確かめる。
   - `.kiro/steering/structure.md`「PoC 文書」の節（書式）と、`.kiro/specs/poc-records/`（`tasks-generated` のまま未実装）。
   - 今回（delegate-enforcement）は、PoC を必須の関門にはせず、実装段階の確認（`poc/impl_01.md`）として軽く扱う。
-- [ ] **起動後の再開（`SendMessage`）で、委任の関門を迂回できる**: delegate-enforcement の関門は `Agent` ツールの新規の起動だけを止める。成功の記録の後でも、以前に起動した調査・レビュー・デバッグの担当を再開して使い続けられる。`SendMessage` の宛先から定義名を引けるかの調査が要る。
-- [ ] **起動後の再開（`SendMessage`）の取り締まり**（2026-12-01 実機で確認済み: **技術的に可能**。`.kiro/specs/delegate-enforcement/poc/impl_01.md`）: `Agent` の `PostToolUse` の `tool_response` に `agentId`・`agentType` があり、`SendMessage` の `PreToolUse` の `tool_input.to` が `agentId`。「`agentId` → 役割」を記録し、`SendMessage` に同じ判定を適用できる（フック登録 2 件・記録に対応を足す見込み）。実際に再開は止まらず動く（迂回は実在する）。やるかは利用者の判断（選択肢 B）。未確認: `run_in_background` の子の応答の形。
+- [x] **起動後の再開（`SendMessage`）で、委任の関門を迂回できる**: delegate-enforcement の関門は `Agent` ツールの新規の起動だけを止める。成功の記録の後でも、以前に起動した調査・レビュー・デバッグの担当を再開して使い続けられる。`SendMessage` の宛先から定義名を引けるかの調査が要る。（2026-12-01 delegate-enforcement 要件 8 として実装した）
+- [x] **起動後の再開（`SendMessage`）の取り締まり**（2026-12-01 実機で確認済み: **技術的に可能**。`.kiro/specs/delegate-enforcement/poc/impl_01.md`）: `Agent` の `PostToolUse` の `tool_response` に `agentId`・`agentType` があり、`SendMessage` の `PreToolUse` の `tool_input.to` が `agentId`。「`agentId` → 役割」を記録し、`SendMessage` に同じ判定を適用できる（フック登録 2 件・記録に対応を足す見込み）。実際に再開は止まらず動く（迂回は実在する）。やるかは利用者の判断（選択肢 B）。未確認: `run_in_background` の子の応答の形。（2026-12-01 delegate-enforcement 要件 8 として実装した）
 - [ ] **委任の関門の入口の試験の強化**（delegate-enforcement 2.2 のレビューの軽微な指摘）: `test/delegate-gate.test.mjs` で、対象外の引数のとき標準入力を読み切ることを、入力を分割して送って確かめる（EOF 前には終了しない）。`assertAllowed` で標準エラーが空であることも確かめる。
 

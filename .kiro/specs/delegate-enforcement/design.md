@@ -14,7 +14,6 @@ Claude Code で、調査・レビュー・デバッグの静的な定義（`cc-s
 
 ### Non-Goals
 - 実装の定義・Codex 側・Codex が指揮役のときの強制。
-- 起動後の再開（`SendMessage`）の取り締まり。
 - レビュー担当の `git diff` の食い違い、指示ファイルの雛形。
 
 ## Boundary Commitments
@@ -23,13 +22,13 @@ Claude Code で、調査・レビュー・デバッグの静的な定義（`cc-s
 - 委任の関門の判定の規則（対象の定義・拒否と許可の条件・30 分の期限・最新の記録で判定）と、拒否の文面。
 - 委任の記録の形・置き場・書き込み（`delegate.mjs` の終了時）。
 - Claude 用の運用の区画の起動の箇条の整理。
-- 関門の配布（配置物 2 ファイル・フック登録 1 件・導入記録の対象）。
+- 関門の配布（配置物 2 ファイル・フック登録 3 件・導入記録の対象）。
+- 起動済みの担当の再開（`SendMessage`）の取り締まり: 担当の識別子（`agentId`）と役割の記録（`<sha256(root)>.agents/<agentId>.json`）、再開の判定（起動の判定と同じ `decideLaunch`）。
 
 ### Out of Boundary
 - 委任の入口そのものの動作（起動する CLI・モデルの対応表・承認を省く指定・案内の文面）。記録の追加以外は変えない。
 - `kiro-gate`・導入のフック・鮮度の確認・承認の記録（`codex-trust`）の動作。
 - Codex 用の運用の区画。
-- 起動後の再開の取り締まり。
 
 ### Allowed Dependencies
 - Node の標準モジュールだけ（`node:fs`・`node:os`・`node:path`・`node:crypto`・`node:url`）。
@@ -247,3 +246,11 @@ function recordPath(tmpdir: string, root: string): string;
 ## Migration Strategy
 - 導入先は `update` で、配置物 2 ファイル・フック登録 1 件・新しい区画が配られる。区画の文章が変わるため、最初の入力で cc-sdd が入れ直される（slim-phase3 の移行と同じ）。
 - 記録は一時ディレクトリの揮発した状態で、移行は不要。記録が無い間は、調査・レビュー・デバッグの静的な定義は拒否される（委任を先に実行する、という新しい規則の開始）。
+
+## 追補: 再開（SendMessage）の取り締まり（要件 8）
+- 入口 `delegate-gate.mjs` は 3 つの入力を扱う: `PreToolUse` の `Agent|Task`（従来）、`PostToolUse` の `Agent|Task`（記録）、`PreToolUse` の `SendMessage`（再開の判定）。引数は `pre-tool-use --tool claude` または `post-tool-use --tool claude` のちょうど 3 要素。
+- 記録: `PostToolUse` で `tool_response.agentId` と、役割（`tool_input.subagent_type` が文字列ならそれだけで判定し、無いときだけ `tool_response.agentType`）を、担当ごとに 1 ファイル `<sha256(root)>.agents/<agentId>.json`（`{ version: 1, role, at }`）へ書く（一時ファイル → rename）。読み・更新・書きが無いので並行しても識別子を失わない（鍵は使わない）。識別子は `^[A-Za-z0-9_-]{1,100}$` だけを受け付ける。書いた後に、24 時間より古い記録を取り除く（できる範囲で行い、失敗しても無視する）。件数の上限は設けない（新しく書かれた記録は期限に当たらないので、並行する書き込みと取り除きが競合しない）。読めない記録・一時ファイルはファイルの更新時刻で古さを見る。静的な定義の起動でなければ書かない。
+- 判定: `SendMessage` の `tool_input.to` が識別子の記録にあれば、その役割で `decideLaunch` を呼び、拒否なら `messageDeny(role, kind, "resume")` の文面で拒否する。記録に無い・判定できない・壊れている・例外は許可。
+- 純粋部品に足す: `agentsDir`・`agentFile`・`isAgentId`・`serializeAgent`・`parseAgent(text, now)`・`planPrune(entries, now)`、`messageDeny` の第 3 引数（`"resume"` のとき「起動」を「再開」の文面にする）。
+- フック登録（catalog）: `PreToolUse` matcher を `Agent|Task|SendMessage` に広げ、`PostToolUse` matcher `Agent|Task` を 1 件足す。
+- 実機の根拠: `poc/impl_01.md`（`PostToolUse` の `tool_response.agentId`・`SendMessage` の `to` が `agentId`）。

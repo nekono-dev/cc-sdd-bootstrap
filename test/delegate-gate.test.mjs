@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { recordPath, serializeRecords } from "../.agent-hooks/cc-sdd-bootstrap/delegate-gate-rules.mjs";
+import { recordPath, serializeRecords, agentsDir, agentFile, serializeAgent, parseAgent } from "../.agent-hooks/cc-sdd-bootstrap/delegate-gate-rules.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const entry = path.join(repo, ".agent-hooks/cc-sdd-bootstrap/delegate-gate.mjs");
@@ -176,4 +176,124 @@ test("判定の部品が壊れていても終了コード 0・出力なしで、
   assert.equal(result.status, 0);
   assert.equal(result.stdout, "");
   assert.match(result.stderr, /^delegate-gate: フックの処理に失敗しました。詳細: .+\n$/);
+});
+
+// ---- 再開の取り締まり（要件 8） ----
+
+const post = (subagentType, agentId) => ({
+  session_id: "s", tool_name: "Agent",
+  tool_input: { subagent_type: subagentType, prompt: "p" },
+  tool_response: { agentId, agentType: subagentType },
+});
+const resume = (to) => ({ session_id: "s", tool_name: "SendMessage", tool_input: { to, message: "続けて" } });
+const POST = ["post-tool-use", "--tool", "claude"];
+
+const agentPath = (f, id) => agentFile(agentsDir(f.tmp, f.root), id);
+const readAgent = (f, id) => parseAgent(readFileSync(agentPath(f, id), "utf8"), Date.now());
+// 担当の記録を 1 件書く
+function writeAgent(f, id, role, at = Date.now()) {
+  mkdirSync(agentsDir(f.tmp, f.root), { recursive: true });
+  writeFileSync(agentPath(f, id), serializeAgent(role, at));
+}
+
+test("PostToolUse: 静的な定義の起動後に識別子と役割を記録する。実装・識別子なし・不正な識別子・対象外の引数は書かない", (t) => {
+  const f = fixture(t);
+  assertAllowed(run(f, post("cc-sdd-review-sonnet", "ag1"), POST));
+  const parsed = readAgent(f, "ag1");
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.role, "review");
+  assertAllowed(run(f, post("cc-sdd-implement-haiku", "ag2"), POST));
+  assertAllowed(run(f, post("cc-sdd-debug-sonnet", undefined), POST));
+  assertAllowed(run(f, post("cc-sdd-debug-sonnet", "../escape"), POST));
+  assertAllowed(run(f, post("cc-sdd-debug-sonnet", "ag3"), ["post-tool-use", "--tool", "claude", "x"]));
+  assert.deepEqual(readdirSync(agentsDir(f.tmp, f.root)), ["ag1.json"]);
+});
+
+test("PostToolUse: 入力に定義名が無いときは応答の agentType から役割を取り、対象外なら書かない。入力に対象外の定義名があるときは応答と食い違っても書かない", (t) => {
+  const f = fixture(t);
+  assertAllowed(run(f, { tool_name: "Agent", tool_input: { prompt: "p" }, tool_response: { agentId: "ag9", agentType: "cc-sdd-debug-sonnet" } }, POST));
+  assert.equal(readAgent(f, "ag9").role, "debug");
+  assertAllowed(run(f, { tool_name: "Agent", tool_input: {}, tool_response: { agentId: "ag8", agentType: "general-purpose" } }, POST));
+  assertAllowed(run(f, { tool_name: "Agent", tool_input: { subagent_type: "cc-sdd-implement-haiku" }, tool_response: { agentId: "ag7", agentType: "cc-sdd-review-sonnet" } }, POST));
+  assert.deepEqual(readdirSync(agentsDir(f.tmp, f.root)), ["ag9.json"]);
+});
+
+test("PostToolUse: 並行して起動後の記録が走っても、どの識別子も失われない", async (t) => {
+  const f = fixture(t);
+  const count = 24;
+  const runs = Array.from({ length: count }, (_, i) => new Promise((resolve) => {
+    const child = spawn(process.execPath, [f.entry, ...POST], { cwd: f.root, env: { ...process.env, TMPDIR: f.tmp } });
+    child.on("close", (code) => resolve(code));
+    child.stdin.end(JSON.stringify(post("cc-sdd-review-sonnet", `par${i}`)));
+  }));
+  assert.deepEqual(await Promise.all(runs), Array(count).fill(0));
+  for (let i = 0; i < count; i++) assert.equal(readAgent(f, `par${i}`).role, "review", `par${i}`);
+});
+
+test("PostToolUse: 書くとき、24 時間より古い記録・古い壊れた記録を取り除く", (t) => {
+  const f = fixture(t);
+  writeAgent(f, "stale", "review", Date.now() - 25 * 60 * MINUTE);
+  writeFileSync(agentPath(f, "broken"), "{broken");
+  const old = new Date(Date.now() - 25 * 60 * MINUTE);
+  utimesSync(agentPath(f, "broken"), old, old);
+  writeAgent(f, "fresh", "debug");
+  assertAllowed(run(f, post("cc-sdd-review-sonnet", "ag1"), POST));
+  assert.deepEqual(readdirSync(agentsDir(f.tmp, f.root)).sort(), ["ag1.json", "fresh.json"]);
+});
+
+test("PostToolUse: 取り除きは、時刻が（掃除の基準より）未来の記録・新しい壊れた記録・新しい一時ファイルを消さない。古い一時ファイルは消す", (t) => {
+  const f = fixture(t);
+  writeAgent(f, "future", "review", Date.now() + 60_000);
+  writeFileSync(agentPath(f, "brokenNew"), "{broken");
+  const dir = agentsDir(f.tmp, f.root);
+  writeFileSync(path.join(dir, "x.1.tmp"), "t");
+  writeFileSync(path.join(dir, "y.2.tmp"), "t");
+  const old = new Date(Date.now() - 25 * 60 * MINUTE);
+  utimesSync(path.join(dir, "y.2.tmp"), old, old);
+  assertAllowed(run(f, post("cc-sdd-review-sonnet", "ag1"), POST));
+  assert.deepEqual(readdirSync(dir).sort(), ["ag1.json", "brokenNew.json", "future.json", "x.1.tmp"]);
+});
+
+test("PostToolUse: 記録の置き場に書けなくても、終了コード 0 で作業を止めない", (t) => {
+  const f = fixture(t);
+  // 置き場の親を「ファイル」にして、ディレクトリを作れない状態にする
+  writeFileSync(path.join(f.tmp, "cc-sdd-bootstrap-delegate"), "x");
+  const result = run(f, post("cc-sdd-review-sonnet", "ag1"), POST);
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /delegate-gate/);
+});
+
+test("SendMessage: 記録にある担当への再開は、委任の記録で拒否・許可が決まる", (t) => {
+  const f = fixture(t);
+  run(f, post("cc-sdd-review-sonnet", "ag1"), POST);
+  const reason = denyReason(run(f, resume("ag1")));
+  assert.match(reason, /再開/);
+  assert.match(reason, /--role review/);
+  const now = Date.now();
+  writeRecords(f, { claude: { review: { at: now, code: 0 } } });
+  assert.match(denyReason(run(f, resume("ag1"))), /成功/);
+  writeRecords(f, { claude: { review: { at: now, code: 3 } } });
+  assertAllowed(run(f, resume("ag1")));
+  writeRecords(f, { claude: { review: { at: now - 31 * MINUTE, code: 3 } } });
+  denyReason(run(f, resume("ag1")));
+  // 別の役割の失敗では許可されない
+  writeRecords(f, { claude: { debug: { at: now, code: 3 } } });
+  denyReason(run(f, resume("ag1")));
+});
+
+test("SendMessage: 記録に無い宛先・不正な宛先・壊れた記録・未来の時刻・PostToolUse の段階は許可", (t) => {
+  const f = fixture(t);
+  assertAllowed(run(f, resume("unknown")));
+  assertAllowed(run(f, resume("__proto__")));
+  assertAllowed(run(f, resume("../x")));
+  assertAllowed(run(f, { tool_name: "SendMessage", tool_input: { to: 5 } }));
+  mkdirSync(agentsDir(f.tmp, f.root), { recursive: true });
+  writeFileSync(agentPath(f, "ag1"), "{broken");
+  assertAllowed(run(f, resume("ag1")));
+  writeAgent(f, "ag1", "review");
+  denyReason(run(f, resume("ag1")));
+  assertAllowed(run(f, resume("ag1"), POST));
+  writeAgent(f, "ag1", "review", Date.now() + 99999);
+  assertAllowed(run(f, resume("ag1")));
 });

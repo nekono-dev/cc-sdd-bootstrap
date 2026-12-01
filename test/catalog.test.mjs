@@ -555,10 +555,11 @@ test("Claude 用の区画の配置物（計画に載る文章）が新しい起�
   assert.equal(body.includes("- Launch (Claude):"), false);
 });
 
-test("関門の登録は Claude の PreToolUse（Agent|Task）だけで、配置と配る範囲に 2 ファイルが入る（3.1）", () => {
+test("関門の登録は Claude の PreToolUse（Agent|Task|SendMessage）と PostToolUse（Agent|Task）だけで、配置と配る範囲に 2 ファイルが入る（3.1）", () => {
   const gate = catalog.hooks.filter((hook) => hook.script === "delegate-gate.mjs");
   assert.deepEqual(gate, [
-    { tools: ["claude"], event: "PreToolUse", matcher: "Agent|Task", script: "delegate-gate.mjs", args: ["pre-tool-use", "--tool", "claude"], timeout: 10 },
+    { tools: ["claude"], event: "PreToolUse", matcher: "Agent|Task|SendMessage", script: "delegate-gate.mjs", args: ["pre-tool-use", "--tool", "claude"], timeout: 10 },
+    { tools: ["claude"], event: "PostToolUse", matcher: "Agent|Task", script: "delegate-gate.mjs", args: ["post-tool-use", "--tool", "claude"], timeout: 10 },
   ]);
   for (const name of ["delegate-gate.mjs", "delegate-gate-rules.mjs"]) {
     const file = `${DEPLOY_DIR}/${name}`;

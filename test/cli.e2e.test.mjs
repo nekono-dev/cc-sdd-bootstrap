@@ -551,8 +551,8 @@ test("撤去対象が最初から無い導入先でも update は成功し、変
 const DELEGATE_GATE_MARK = "/.agent-hooks/cc-sdd-bootstrap/delegate-gate.mjs";
 
 /** Claude の PreToolUse に載る関門の項目（matcher・command・timeout の 3 つ）を数える */
-function delegateGateEntries(file) {
-  const groups = readJson(file).hooks?.PreToolUse ?? [];
+function delegateGateEntries(file, event = "PreToolUse") {
+  const groups = readJson(file).hooks?.[event] ?? [];
   return groups.flatMap((group) => (group.hooks ?? [])
     .filter((hook) => (hook.command ?? "").includes(DELEGATE_GATE_MARK))
     .map((hook) => ({ matcher: group.matcher, command: hook.command, timeout: hook.timeout })));
@@ -565,8 +565,13 @@ test("一時の git リポジトリで init すると関門が Claude の PreToo
   assert.equal(initialized.status, 0, initialized.stderr);
   const entries = delegateGateEntries(path.join(root, ".claude/settings.json"));
   assert.deepEqual(entries, [{
-    matcher: "Agent|Task",
+    matcher: "Agent|Task|SendMessage",
     command: `node "$CLAUDE_PROJECT_DIR/.agent-hooks/cc-sdd-bootstrap/delegate-gate.mjs" pre-tool-use --tool claude`,
+    timeout: 10,
+  }]);
+  assert.deepEqual(delegateGateEntries(path.join(root, ".claude/settings.json"), "PostToolUse"), [{
+    matcher: "Agent|Task",
+    command: `node "$CLAUDE_PROJECT_DIR/.agent-hooks/cc-sdd-bootstrap/delegate-gate.mjs" post-tool-use --tool claude`,
     timeout: 10,
   }]);
   assert.equal(hookCommands(path.join(root, ".codex/hooks.json")).some((command) => command.includes(DELEGATE_GATE_MARK)), false);
@@ -588,6 +593,8 @@ function stageWithoutDelegateGate(root) {
   const claudeSettings = path.join(root, ".claude/settings.json");
   const hooks = readJson(claudeSettings);
   hooks.hooks.PreToolUse = (hooks.hooks.PreToolUse ?? [])
+    .filter((group) => !(group.hooks ?? []).some((hook) => (hook.command ?? "").includes(DELEGATE_GATE_MARK)));
+  hooks.hooks.PostToolUse = (hooks.hooks.PostToolUse ?? [])
     .filter((group) => !(group.hooks ?? []).some((hook) => (hook.command ?? "").includes(DELEGATE_GATE_MARK)));
   fs.writeFileSync(claudeSettings, `${JSON.stringify(hooks, null, 2)}\n`);
   const deploy = path.join(root, DEPLOY_DIR);
@@ -612,6 +619,7 @@ test("旧版の導入先に update すると、関門の登録が 1 件戻り、
   stageWithoutDelegateGate(root);
   // 対照: 旧版の状態が作られている（関門の登録・配置物・記録の項目が無い）
   assert.equal(delegateGateEntries(claudeSettings).length, 0);
+  assert.equal(delegateGateEntries(claudeSettings, "PostToolUse").length, 0);
   assert.ok(!fs.existsSync(path.join(root, DEPLOY_DIR, "delegate-gate.mjs")));
 
   const updated = runOrSkip(t, root, ["update"]);
@@ -619,8 +627,13 @@ test("旧版の導入先に update すると、関門の登録が 1 件戻り、
   assert.equal(updated.status, 0, updated.stderr);
   // (a) 登録がちょうど 1 件戻り、利用者のフックが残る
   assert.deepEqual(delegateGateEntries(claudeSettings), [{
-    matcher: "Agent|Task",
+    matcher: "Agent|Task|SendMessage",
     command: `node "$CLAUDE_PROJECT_DIR/.agent-hooks/cc-sdd-bootstrap/delegate-gate.mjs" pre-tool-use --tool claude`,
+    timeout: 10,
+  }]);
+  assert.deepEqual(delegateGateEntries(claudeSettings, "PostToolUse"), [{
+    matcher: "Agent|Task",
+    command: `node "$CLAUDE_PROJECT_DIR/.agent-hooks/cc-sdd-bootstrap/delegate-gate.mjs" post-tool-use --tool claude`,
     timeout: 10,
   }]);
   assert.ok(hookCommands(claudeSettings).includes(USER_HOOK), "利用者のフックが残っていません");
@@ -640,5 +653,6 @@ test("旧版の導入先に update すると、関門の登録が 1 件戻り、
   if (!repeated) return;
   assert.equal(repeated.status, 0, repeated.stderr);
   assert.equal(delegateGateEntries(claudeSettings).length, 1, "2 回目の update 後の関門の件数");
+  assert.equal(delegateGateEntries(claudeSettings, "PostToolUse").length, 1, "2 回目の update 後の記録の登録の件数");
   assert.ok(hookCommands(claudeSettings).includes(USER_HOOK), "2 回目の update で利用者のフックが消えました");
 });

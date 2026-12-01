@@ -215,3 +215,37 @@ test("(h) 委任の入口が書いた記録を壊すと、判定できないの�
   writeFileSync(f.recordFile, "これは JSON ではありません");
   assertAllowed(runGate(f, "cc-sdd-review-sonnet"));
 });
+
+// ---- (i) 再開（SendMessage）の取り締まり（要件 8）: 実ファイルの記録で、起動 → 記録 → 再開を通す ----
+
+function runGateRaw(f, args, input) {
+  return spawnSync(process.execPath, [f.gateFile, ...args], {
+    cwd: f.root, encoding: "utf8", input: JSON.stringify(input), env: { ...process.env, TMPDIR: f.tmp },
+  });
+}
+
+test("(i) 起動した担当への再開は、委任の記録で拒否・許可が決まり、実装の担当・未知の宛先には作用しない", (t) => {
+  const f = fixture(t);
+  const post = (type, id) => runGateRaw(f, ["post-tool-use", "--tool", "claude"], {
+    tool_name: "Agent", tool_input: { subagent_type: type }, tool_response: { agentId: id },
+  });
+  const resume = (to) => runGateRaw(f, ["pre-tool-use", "--tool", "claude"], {
+    tool_name: "SendMessage", tool_input: { to, message: "続き" },
+  });
+  // 委任を失敗させて起動 → 記録
+  runDelegate(f, "review", { code: 7 });
+  assertAllowed(runGate(f, "cc-sdd-review-sonnet"));
+  assertAllowed(post("cc-sdd-review-sonnet", "rv1"));
+  assertAllowed(post("cc-sdd-implement-haiku", "im1"));
+  // 失敗の記録の間は再開できる
+  assertAllowed(resume("rv1"));
+  // 委任が成功したら、同じ担当への再開は拒否される
+  runDelegate(f, "review", { code: 0 });
+  assert.match(denyReason(resume("rv1")), /--role review/);
+  // 実装の担当・未知の宛先は常に許可
+  assertAllowed(resume("im1"));
+  assertAllowed(resume("nobody"));
+  // 期限（30 分）を過ぎた失敗の記録では、再開も拒否される
+  setRecordAgo(f, "review", 31);
+  denyReason(resume("rv1"));
+});

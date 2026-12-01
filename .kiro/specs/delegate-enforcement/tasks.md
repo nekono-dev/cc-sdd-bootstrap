@@ -68,6 +68,26 @@
   - _Depends: 3.2, 4.1_
   - _Requirements: 7.1, 7.4_
 
+- [x] 5. 再開（SendMessage）の取り締まり
+- [x] 5.1 識別子の記録と再開の判定の純粋部品を足す
+  - `delegate-gate-rules.mjs` に `agentsDir`・`agentFile`・`isAgentId`・`serializeAgent`・`parseAgent`・`planPrune` を足し、`messageDeny` に再開の文面（第 3 引数）を足す。記録の検証は壊れた形・未知の役割・未来の時刻を ok:false にし、取り除く記録の計画で 24 時間超の記録だけを落とす（件数の上限は競合の元になるので設けない）。
+  - 完了の状態: 単体テストが成功し、各項目（壊れた形・未知の役割・未来の時刻・期限・件数が多くても新しい記録を消さないこと・再開の文面）が確認できる。
+  - _Boundary: delegate-gate-rules_
+  - _Requirements: 8.1, 8.2, 8.5, 8.6_
+
+- [x] 5.2 入口に記録と再開の判定を足し、フックを登録する
+  - `delegate-gate.mjs` を `post-tool-use`（`Agent|Task` の起動後に識別子を記録）と `SendMessage`（`PreToolUse`）に対応させる。`lib/catalog.mjs` の関門の登録を `Agent|Task|SendMessage` に広げ、`PostToolUse` を足す。このリポジトリの `.claude/settings.json` と導入記録を `update` で更新する。
+  - 完了の状態: 入口のテストと、実ファイルの統合テスト（起動 → 記録 → 再開が拒否／委任失敗後は許可／記録に無い宛先は許可／実装の担当は無作用）が成功し、カタログと設定の登録が一致する。
+  - _Depends: 5.1_
+  - _Boundary: delegate-gate・catalog_
+  - _Requirements: 8.1, 8.2, 8.3, 8.4, 8.5, 8.7_
+
+- [x] 5.3 steering と実機の確認を更新する
+  - tech.md の「起動後の再開は止められない」を現状に直し、`poc/impl_02.md` に実機で再開が拒否されることを残す（確かめられなければその旨）。
+  - 完了の状態: steering が現状と一致し、全テストが成功する。
+  - _Depends: 5.2_
+  - _Requirements: 8.2_
+
 ## Implementation Notes
 - 1.1: 別の提供元のレビューは 1 回差し戻し（未知の指揮役キー・対象外の記録の未来の時刻）、修正後に APPROVED。`parseRecords(text, now)` は現在時刻を引数に取るので、呼び出し側（2.1・2.2）は `Date.now()` を渡す。
 - 実装担当への指示に「他のセッションへメッセージを送らない」を入れている。
@@ -77,3 +97,4 @@
 - 3.2: レビュー（別の提供元）は 1 回差し戻し（両ツールの比較テストの検出力）、修正後に APPROVED。Codex 用の 3 つの節は変更前と同一（変更前のコミットとの直接比較と SHA-256 の固定で確認）。区画の配置物（`agent-section-claude.md`）は 4.2 の自己適用で更新する。
 - 4.1: レビュー（別の提供元）は 1 回差し戻し（(h) が記録を直接作っていた）、修正後に APPROVED。受け入れ (a)〜(h) を実ファイルの記録で確認。呼び方の違い（絶対パス・相対パス・シンボリックリンク）でも同じ記録を指す。
 - 4.2: `update` と導入のフック（実際の cc-sdd の導入）で自己適用し、CLAUDE.md・AGENTS.md が新しい区画で作り直されることを確認した（Claude 用に 2 つの箇条、Codex 用は従来どおり）。実機の `claude -p` で、拒否が 3 行のまま指揮役に届くこと、`Agent`・`subagent_type` の名前を確認した（`poc/impl_01.md`）。再開（`SendMessage`）の取り締まりは技術的に可能（`agentId` の対応を記録する形）。
+- 5.1〜5.3: 選択肢 B（利用者の指示）。記録は担当ごとに 1 ファイル `<sha256(root)>.agents/<agentId>.json`（読み・更新・書きの競合を避けるため。別の提供元のレビューで、複数の PostToolUse の競合と鍵の方式の穴を指摘され、鍵を使わない形にした）、フックは `PreToolUse` を `Agent|Task|SendMessage` に広げ、`PostToolUse`（`Agent|Task`）を足した。`decideLaunch` は `kind`（none・succeeded）も返す。実機で記録・再開の許可・拒否を確認した（`poc/impl_02.md`）。
