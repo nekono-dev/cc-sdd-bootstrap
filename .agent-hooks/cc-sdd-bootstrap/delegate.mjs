@@ -1,6 +1,7 @@
 // 別の提供元の入口。調査・レビュー・デバッグを、固定の対応表どおりに別の提供元の CLI へ読み取り専用で委任する。
 // 役割表・設定による上書き・モデル名の解決の仕組みは持たない（実装は同じ提供元の静的な定義が担う）。
-import { closeSync, fstatSync, openSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -111,36 +112,79 @@ function openInstructions(instructions) {
   return fd;
 }
 
+/**
+ * 委任の結果（指揮役・役割・時刻・終了コード）を記録する。どの失敗も握りつぶし、出力・終了コード・例外の流れを変えない（要件 5.4）。
+ * 判定の部品は静的に読まず、ここで読む。部品が無い・壊れている導入先でも、委任そのものは従来どおり動く（記録を諦めるだけ）。
+ */
+async function recordResultSafely(args, code) {
+  try {
+    const rules = await import("./delegate-gate-rules.mjs");
+    const file = rules.recordPath(os.tmpdir(), root);
+    let records = null;
+    try {
+      const parsed = rules.parseRecords(readFileSync(file, "utf8"), Date.now());
+      // 読めない・壊れている記録は空から書き直す（形の違う記録を判定に混ぜないため）
+      if (parsed.ok) records = parsed.records;
+    } catch {
+      records = null;
+    }
+    const next = rules.recordResult(records, args.from, args.role, { at: Date.now(), code });
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    // 一時ファイルへ書いてから rename で置き換える（読み手が中途半端なファイルを見ないように）
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, rules.serializeRecords(next), { mode: 0o600 });
+    renameSync(tmp, file);
+  } catch {
+    // 記録の失敗は握りつぶす（委任の出力・終了コードを変えないため）
+  }
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const fd = openInstructions(args.instructions);
   try {
-    const { target, model, effort } = decide(args);
-    // Codex の子は、設定 codex.trustHooks が false でなければ承認を省く指定を付ける（既定は true）
-    const bypassHookTrust = target === "codex" && readTrustSetting(root);
-    if (bypassHookTrust && !bypassFlagSupported()) {
-      return stop("この Codex は承認を省く指定（--dangerously-bypass-hook-trust）を受け付けません。Codex を更新するか、設定 codex.trustHooks を false にして、対話の画面で手でフックを承認してください。子は起動しません");
+    let code = 2;
+    let stopped = null;
+    try {
+      code = await delegate(args, fd);
+    } catch (error) {
+      if (!(error instanceof Stop)) throw error;
+      stopped = error;
     }
-    process.stderr.write(`委任先: ${target} モデル: ${model} 推論量: ${effort} 権限: read-only\n`);
-    if (bypassHookTrust) process.stderr.write("delegate: 承認の確認を省く指定（--dangerously-bypass-hook-trust）を付けて委任先を起動します\n");
-    const cmd = buildCliCommand(target, { model, effort, bypassHookTrust });
-    const env = { ...process.env };
-    if (cmd.command === "claude") for (const k of CLAUDE_ENV_TO_DROP) delete env[k];
-    // 指示のファイルは開いた記述子をそのまま標準入力にする（パイプへの書き込みと close は Codex のサンドボックスで EPERM になるため）
-    const r = spawnSync(cmd.command, cmd.args, { cwd: root, env, stdio: [fd, "inherit", "inherit"] });
-    if (r.error) {
-      return stop(`委任先の CLI（${cmd.command}）を起動できません（${r.error.code ?? r.error.message}）`);
-    }
-    const code = r.status ?? 1;
-    process.stderr.write(code === 0 ? "委任先の終了: 成功（終了コード 0）\n" : `委任先の終了: 失敗（終了コード ${code}）\n`);
-    // 指定を付けた子が終了コード 2 のときは、指定が受け付けられなかった可能性を案内する
-    if (bypassHookTrust && code === 2) {
-      process.stderr.write("delegate: 終了コード 2 は引数の拒否の可能性があります。承認を省く指定が受け付けられなかった場合は、Codex を更新するか、設定 codex.trustHooks を false にして手でフックを承認してください\n");
-    }
+    // 記録は成功・失敗のどの経路でも、ここの 1 か所だけで行う（指示のファイルを開けた後の区間のみ）
+    await recordResultSafely(args, code);
+    if (stopped !== null) throw stopped;
     return code;
   } finally {
     closeSync(fd);
   }
+}
+
+/** 指示のファイルを開いたあとの本体。子の終了コードを返す。止めるときは Stop を投げる */
+async function delegate(args, fd) {
+  const { target, model, effort } = decide(args);
+  // Codex の子は、設定 codex.trustHooks が false でなければ承認を省く指定を付ける（既定は true）
+  const bypassHookTrust = target === "codex" && readTrustSetting(root);
+  if (bypassHookTrust && !bypassFlagSupported()) {
+    return stop("この Codex は承認を省く指定（--dangerously-bypass-hook-trust）を受け付けません。Codex を更新するか、設定 codex.trustHooks を false にして、対話の画面で手でフックを承認してください。子は起動しません");
+  }
+  process.stderr.write(`委任先: ${target} モデル: ${model} 推論量: ${effort} 権限: read-only\n`);
+  if (bypassHookTrust) process.stderr.write("delegate: 承認の確認を省く指定（--dangerously-bypass-hook-trust）を付けて委任先を起動します\n");
+  const cmd = buildCliCommand(target, { model, effort, bypassHookTrust });
+  const env = { ...process.env };
+  if (cmd.command === "claude") for (const k of CLAUDE_ENV_TO_DROP) delete env[k];
+  // 指示のファイルは開いた記述子をそのまま標準入力にする（パイプへの書き込みと close は Codex のサンドボックスで EPERM になるため）
+  const r = spawnSync(cmd.command, cmd.args, { cwd: root, env, stdio: [fd, "inherit", "inherit"] });
+  if (r.error) {
+    return stop(`委任先の CLI（${cmd.command}）を起動できません（${r.error.code ?? r.error.message}）`);
+  }
+  const code = r.status ?? 1;
+  process.stderr.write(code === 0 ? "委任先の終了: 成功（終了コード 0）\n" : `委任先の終了: 失敗（終了コード ${code}）\n`);
+  // 指定を付けた子が終了コード 2 のときは、指定が受け付けられなかった可能性を案内する
+  if (bypassHookTrust && code === 2) {
+    process.stderr.write("delegate: 終了コード 2 は引数の拒否の可能性があります。承認を省く指定が受け付けられなかった場合は、Codex を更新するか、設定 codex.trustHooks を false にして手でフックを承認してください\n");
+  }
+  return code;
 }
 
 main().then(

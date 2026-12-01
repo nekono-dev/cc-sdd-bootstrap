@@ -7,6 +7,8 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+// 記録の道筋と読み取りの検証は、判定の部品をそのまま使って確かめる（書き手と読み手の食い違いを防ぐため）
+import { parseRecords, recordPath } from "../.agent-hooks/cc-sdd-bootstrap/delegate-gate-rules.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const hooksSrc = path.join(repo, ".agent-hooks/cc-sdd-bootstrap");
@@ -35,13 +37,20 @@ const hintCount = (stderr) => stderr.split("静的な定義").length - 1;
 const HINT_LINE = "delegate: 同じ提供元の静的な定義で行うこともできます（Claude Code なら cc-sdd-investigate-haiku・cc-sdd-review-sonnet・cc-sdd-debug-sonnet、Codex は指揮役自身）。\n";
 
 // 一時の根に入口と承認の規則だけを写し、偽の codex・claude を PATH の先頭に置く。
-// 偽の CLI は診断の呼び出し（debug models・exec --help）を diag に、子の起動を launch に記録する
-function fixture(t, { config, catalog = CATALOG_OK, help = "ok", exits = {} } = {}) {
+// 偽の CLI は診断の呼び出し（debug models・exec --help）を diag に、子の起動を launch に記録する。
+// 記録の置き場（TMPDIR）は試験ごとの一時ディレクトリにし、利用者の記録を汚さない。
+// rules: true は判定の部品を写す・false は写さない・"broken" は壊れた内容を写す
+function fixture(t, { config, catalog = CATALOG_OK, help = "ok", exits = {}, rules = true } = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), "delegate-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "delegate-tmp-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const hooks = path.join(root, ".agent-hooks/cc-sdd-bootstrap");
   mkdirSync(hooks, { recursive: true });
-  for (const f of ["delegate.mjs", "codex-trust.mjs", "codex-trust-rules.mjs"]) copyFileSync(path.join(hooksSrc, f), path.join(hooks, f));
+  const files = ["delegate.mjs", "codex-trust.mjs", "codex-trust-rules.mjs"];
+  if (rules !== false) files.push("delegate-gate-rules.mjs");
+  for (const f of files) copyFileSync(path.join(hooksSrc, f), path.join(hooks, f));
+  if (rules === "broken") writeFileSync(path.join(hooks, "delegate-gate-rules.mjs"), "export const = ;\n");
   if (config !== undefined) writeFileSync(path.join(root, ".cc-sdd-bootstrap.json"), JSON.stringify(config));
   const bin = path.join(root, "bin");
   mkdirSync(bin);
@@ -69,7 +78,9 @@ for (const k of ${JSON.stringify(CLAUDE_ENV)}) if (k in process.env) env[k] = pr
 fs.appendFileSync(${JSON.stringify(launch)}, JSON.stringify({ name, args: a, stdin, cwd: process.cwd(), env }) + "\\n");
 process.stdout.write("子の出力 " + name + "\\n");
 process.stderr.write("子の標準エラー " + name + "\\n");
-process.exit(${exits[name] ?? 0});
+// 終了コードは、呼び出しの環境変数 FAKE_EXIT_<名前> があればそれを優先する（同じ根で終了コードを変えて試すため）
+const fakeExit = process.env["FAKE_EXIT_" + name];
+process.exit(fakeExit !== undefined ? Number(fakeExit) : ${exits[name] ?? 0});
 `);
     chmodSync(file, 0o755);
   }
@@ -78,12 +89,13 @@ process.exit(${exits[name] ?? 0});
   const records = (file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : []);
   return {
     root,
+    tmp,
     instr,
     bin,
-    // 入口を呼ぶ。options.env は PATH を含めて上書きできる
+    // 入口を呼ぶ。options.env は TMPDIR・PATH を含めて上書きできる
     run(args, { env = {}, cwd = root } = {}) {
       return spawnSync(process.execPath, [path.join(hooks, "delegate.mjs"), ...args], {
-        cwd, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env },
+        cwd, encoding: "utf8", env: { ...process.env, TMPDIR: tmp, PATH: `${bin}:${process.env.PATH}`, ...env },
       });
     },
     // 子の起動の記録（診断の呼び出しは含まない）
@@ -385,4 +397,135 @@ test("停止: 不明な引数・必須の欠落・指示のファイル不良・
 test("入口は子を起動するとき subagent-roles.mjs を読み込まない", () => {
   const source = readFileSync(path.join(hooksSrc, "delegate.mjs"), "utf8");
   assert.doesNotMatch(source, /subagent-roles/);
+});
+
+// 記録ファイルの道筋（書き手の根は実体のパス）と、記録の読み取り（判定の部品の検証）
+const recordFile = (f) => recordPath(f.tmp, realpathSync(f.root));
+const readRecords = (f) => {
+  const file = recordFile(f);
+  assert.ok(existsSync(file), `記録ファイルがありません: ${file}`);
+  const parsed = parseRecords(readFileSync(file, "utf8"), Date.now());
+  assert.equal(parsed.ok, true, "記録ファイルの形が想定と違います");
+  return parsed.records;
+};
+const REVIEW_ARGS = (f) => ["--from", "claude", "--role", "review", "--instructions", f.instr];
+
+test("記録: 子の成功（終了コード 0）を、指揮役・役割・時刻・終了コードつきで記録する", (t) => {
+  const f = fixture(t);
+  const before = Date.now();
+  const r = f.run(REVIEW_ARGS(f));
+  const after = Date.now();
+  assert.equal(r.status, 0, r.stderr);
+  const entry = readRecords(f).claude.review;
+  assert.equal(entry.code, 0);
+  assert.ok(entry.at >= before && entry.at <= after, `時刻が実行時刻の近くにありません: ${entry.at}`);
+});
+
+test("記録: 子の失敗は、その終了コード（7）で記録する", (t) => {
+  const f = fixture(t, { exits: { codex: 7 } });
+  const r = f.run(REVIEW_ARGS(f));
+  assert.equal(r.status, 7, r.stderr);
+  assert.equal(readRecords(f).claude.review.code, 7);
+});
+
+test("記録: Codex のモデルの一覧が取れないときは終了コード 2 で記録する", (t) => {
+  const f = fixture(t, { catalog: { out: "", code: 1 } });
+  const r = f.run(REVIEW_ARGS(f));
+  assert.equal(r.status, 2, r.stderr);
+  assert.equal(readRecords(f).claude.review.code, 2);
+});
+
+test("記録: 承認を省く指定が使えない古い Codex では終了コード 2 で記録する", (t) => {
+  const f = fixture(t, { help: "old" });
+  const r = f.run(REVIEW_ARGS(f));
+  assert.equal(r.status, 2, r.stderr);
+  assert.equal(readRecords(f).claude.review.code, 2);
+});
+
+test("記録: CLI が起動できない（PATH に無い）ときは終了コード 2 で、指揮役 codex の記録になる", (t) => {
+  const f = fixture(t);
+  rmSync(path.join(f.bin, "claude"));
+  const r = f.run(["--from", "codex", "--role", "investigate", "--instructions", f.instr], { env: { PATH: f.bin } });
+  assert.equal(r.status, 2, r.stderr);
+  assert.equal(readRecords(f).codex.investigate.code, 2);
+  assert.equal(readRecords(f).claude, undefined);
+});
+
+test("記録しない: 引数の誤り・--role implement・指示のファイルが読めないときは、記録ファイルを作らない", (t) => {
+  const f = fixture(t);
+  const cases = [
+    ["--from", "claude", "--role", "review", "--instructions", f.instr, "--foo"],
+    ["--from", "claude", "--role", "implement", "--instructions", f.instr],
+    ["--from", "claude", "--role", "review", "--instructions", path.join(f.root, "no-such.md")],
+  ];
+  for (const args of cases) {
+    const r = f.run(args);
+    assert.equal(r.status, 2, args.join(" "));
+    assert.ok(!existsSync(recordFile(f)), `記録されてはいけない場合に記録されました: ${args.join(" ")}`);
+  }
+});
+
+test("記録の書き込みが失敗しても、出力と終了コードは記録できる場合と同じ", (t) => {
+  const good = fixture(t);
+  const goodRun = good.run(REVIEW_ARGS(good));
+  // 記録の置き場を、ディレクトリを作れないファイルにする（mkdir が失敗する）
+  const blocked = fixture(t);
+  const notDir = path.join(blocked.root, "not-a-dir");
+  writeFileSync(notDir, "x\n");
+  const badRun = blocked.run(REVIEW_ARGS(blocked), { env: { TMPDIR: notDir } });
+  // 前提: 両方とも子まで起動して成功している（記録より前の別の理由で同じ失敗になっていない）
+  assert.equal(goodRun.status, 0);
+  assert.equal(good.launches().length, 1);
+  assert.equal(blocked.launches().length, 1);
+  assert.equal(badRun.status, goodRun.status);
+  assert.equal(badRun.stderr, goodRun.stderr);
+  assert.equal(badRun.stdout, goodRun.stdout);
+  // 引数の中の根（--cd）は試験ごとに違うため、根の部分を同じ記号に置き換えて比べる
+  const normalize = (fx) => JSON.stringify(fx.launches().map((c) => c.args)).split(fx.root).join("<ROOT>");
+  assert.equal(normalize(blocked), normalize(good));
+});
+
+test("記録: 同じ役割の新しい記録が前の記録を置き換え、別の役割・別の指揮役の記録は保つ", (t) => {
+  // 記録の鍵は根（リポジトリの頂点）なので、同じ根の 1 つの導入先で、子の終了コードだけを変えて試す
+  const f = fixture(t);
+  const runWith = (args, codexExit) => f.run(args, { env: { FAKE_EXIT_codex: String(codexExit) } });
+
+  // 失敗（7）→ 成功（0）: 拒否の側へ切り替わる
+  runWith(REVIEW_ARGS(f), 7);
+  assert.equal(readRecords(f).claude.review.code, 7);
+  runWith(REVIEW_ARGS(f), 0);
+  assert.equal(readRecords(f).claude.review.code, 0);
+
+  // 成功（0）→ 失敗（5）: 許可の側へ切り替わる
+  runWith(REVIEW_ARGS(f), 5);
+  assert.equal(readRecords(f).claude.review.code, 5);
+
+  // 別の役割（調査）の記録は、レビューの記録を消さずに追加される
+  runWith(["--from", "claude", "--role", "investigate", "--instructions", f.instr], 0);
+  let records = readRecords(f);
+  assert.equal(records.claude.review.code, 5);
+  assert.equal(records.claude.investigate.code, 0);
+
+  // 別の指揮役（codex）の記録も、claude の記録を消さない
+  runWith(["--from", "codex", "--role", "review", "--instructions", f.instr], 0);
+  records = readRecords(f);
+  assert.equal(records.codex.review.code, 0);
+  assert.equal(records.claude.review.code, 5);
+  assert.equal(records.claude.investigate.code, 0);
+});
+
+test("部品を写さない導入先でも、委任は従来どおり動き、記録は作られない", (t) => {
+  const f = fixture(t, { rules: false });
+  const r = f.run(REVIEW_ARGS(f));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(f.launches().length, 1);
+  assert.ok(!existsSync(recordFile(f)));
+});
+
+test("部品が壊れている導入先でも、委任は従来どおり動く（記録だけを諦める）", (t) => {
+  const f = fixture(t, { rules: "broken" });
+  const r = f.run(REVIEW_ARGS(f));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(f.launches().length, 1);
+  assert.ok(!existsSync(recordFile(f)));
 });
