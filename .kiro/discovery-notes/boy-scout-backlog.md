@@ -41,3 +41,5 @@
   - 今回（delegate-enforcement）は、PoC を必須の関門にはせず、実装段階の確認（`poc/impl_01.md`）として軽く扱う。
 - [ ] **起動後の再開（`SendMessage`）で、委任の関門を迂回できる**: delegate-enforcement の関門は `Agent` ツールの新規の起動だけを止める。成功の記録の後でも、以前に起動した調査・レビュー・デバッグの担当を再開して使い続けられる。`SendMessage` の宛先から定義名を引けるかの調査が要る。
 - [ ] **起動後の再開（`SendMessage`）の取り締まり**: 選択肢と見込みは `.kiro/specs/delegate-enforcement/research.md` のギャップ分析の 5。実機の確認（4.2）で `Agent`・`SendMessage` の実際の入力・応答を 1 回記録してから、別 spec にするか決める。
+- [ ] **委任の関門の入口の試験の強化**（delegate-enforcement 2.2 のレビューの軽微な指摘）: `test/delegate-gate.test.mjs` で、対象外の引数のとき標準入力を読み切ることを、入力を分割して送って確かめる（EOF 前には終了しない）。`assertAllowed` で標準エラーが空であることも確かめる。
+
