@@ -178,8 +178,8 @@ const WINDOW_MS = 30 * 60 * 1000;
 /** 静的な定義の名前（cc-sdd-<役割>-<系統>）から役割を返す。対象でなければ null */
 function roleOf(subagentType: unknown): Role | null;
 
-/** 記録ファイルの文字列を検証して読む。壊れている・形が違う・未来の時刻・整数でない終了コードは ok:false */
-function parseRecords(text: string): ParsedRecords;
+/** 記録ファイルの文字列を検証して読む。壊れている・形が違う（指揮役は claude・codex だけ）・どの記録でも at > now（未来の時刻）・整数でない終了コードは ok:false。now は呼び出し側が渡す整数のミリ秒 */
+function parseRecords(text: string, now: number): ParsedRecords;
 
 /** 記録に 1 件を書いた新しい記録を返す（同じ指揮役・同じ役割は置き換え。他は保つ） */
 function recordResult(records: Records, from: string, role: Role, entry: RoleRecord): Records;
