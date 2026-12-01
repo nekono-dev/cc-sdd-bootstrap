@@ -5,8 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { catalog } from "../lib/catalog.mjs";
+import { catalog, DEPLOY_DIR } from "../lib/catalog.mjs";
 import { renderDefinitions } from "../lib/agent-definitions.mjs";
+import { fingerprint } from "../.agent-hooks/cc-sdd-bootstrap/freshness-rules.mjs";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const entry = path.join(packageRoot, "bin/cc-sdd-bootstrap.mjs");
@@ -543,4 +544,101 @@ test("撤去対象が最初から無い導入先でも update は成功し、変
     assert.doesNotMatch(result.stdout, /^(削除|更新): /m);
   }
   assert.deepEqual(files.map((file) => fs.readFileSync(path.join(root, file), "utf8")), before);
+});
+
+// ---- 委任の関門（delegate-gate）の登録と配置（slim-phase3 の 3.1。要件 4.2・7.1〜7.3・7.5） ----
+
+const DELEGATE_GATE_MARK = "/.agent-hooks/cc-sdd-bootstrap/delegate-gate.mjs";
+
+/** Claude の PreToolUse に載る関門の項目（matcher・command・timeout の 3 つ）を数える */
+function delegateGateEntries(file) {
+  const groups = readJson(file).hooks?.PreToolUse ?? [];
+  return groups.flatMap((group) => (group.hooks ?? [])
+    .filter((hook) => (hook.command ?? "").includes(DELEGATE_GATE_MARK))
+    .map((hook) => ({ matcher: group.matcher, command: hook.command, timeout: hook.timeout })));
+}
+
+test("一時の git リポジトリで init すると関門が Claude の PreToolUse（Agent|Task）に 1 件だけ登録され、Codex には無く、2 ファイルが配置される（3.1）", (t) => {
+  const root = temporary(t);
+  const initialized = runOrSkip(t, root, ["init"]);
+  if (!initialized) return;
+  assert.equal(initialized.status, 0, initialized.stderr);
+  const entries = delegateGateEntries(path.join(root, ".claude/settings.json"));
+  assert.deepEqual(entries, [{
+    matcher: "Agent|Task",
+    command: `node "$CLAUDE_PROJECT_DIR/.agent-hooks/cc-sdd-bootstrap/delegate-gate.mjs" pre-tool-use --tool claude`,
+    timeout: 10,
+  }]);
+  assert.equal(hookCommands(path.join(root, ".codex/hooks.json")).some((command) => command.includes(DELEGATE_GATE_MARK)), false);
+  const deploy = path.join(root, ".agent-hooks/cc-sdd-bootstrap");
+  for (const name of ["delegate-gate.mjs", "delegate-gate-rules.mjs"]) {
+    assert.ok(fs.existsSync(path.join(deploy, name)), `${name} がありません`);
+  }
+  const record = readJson(path.join(deploy, "install-record.json"));
+  for (const name of ["delegate-gate.mjs", "delegate-gate-rules.mjs"]) {
+    const key = `${DEPLOY_DIR}/${name}`;
+    assert.ok(Object.keys(record.files).includes(key), `記録の files に ${key} がありません`);
+    // 指紋は配置された内容から導入コマンドと同じ関数で求めた値と一致する
+    assert.equal(record.files[key], fingerprint(fs.readFileSync(path.join(deploy, name))), `${key} の指紋`);
+  }
+});
+
+/** 旧版の導入の状態を作る: 関門の登録だけを外し（利用者のフックは残す）、配置物 2 件と記録の 2 件を外す */
+function stageWithoutDelegateGate(root) {
+  const claudeSettings = path.join(root, ".claude/settings.json");
+  const hooks = readJson(claudeSettings);
+  hooks.hooks.PreToolUse = (hooks.hooks.PreToolUse ?? [])
+    .filter((group) => !(group.hooks ?? []).some((hook) => (hook.command ?? "").includes(DELEGATE_GATE_MARK)));
+  fs.writeFileSync(claudeSettings, `${JSON.stringify(hooks, null, 2)}\n`);
+  const deploy = path.join(root, DEPLOY_DIR);
+  const names = ["delegate-gate.mjs", "delegate-gate-rules.mjs"];
+  for (const name of names) fs.rmSync(path.join(deploy, name));
+  const recordPath = path.join(deploy, "install-record.json");
+  const record = readJson(recordPath);
+  for (const name of names) delete record.files[`${DEPLOY_DIR}/${name}`];
+  fs.writeFileSync(recordPath, `${JSON.stringify(record, null, 2)}\n`);
+}
+
+test("旧版の導入先に update すると、関門の登録が 1 件戻り、利用者のフックが残り、2 ファイルが配布元と同じ内容で書かれ、記録の指紋と一致する。再実行しても重複しない（3.1・7.1〜7.3）", (t) => {
+  const root = temporary(t);
+  const initialized = runOrSkip(t, root, ["init"]);
+  if (!initialized) return;
+  assert.equal(initialized.status, 0, initialized.stderr);
+  const claudeSettings = path.join(root, ".claude/settings.json");
+  const claude = readJson(claudeSettings);
+  claude.hooks.PreToolUse ??= [];
+  claude.hooks.PreToolUse.push({ matcher: "Bash", hooks: [{ type: "command", command: USER_HOOK, timeout: 10 }] });
+  fs.writeFileSync(claudeSettings, `${JSON.stringify(claude, null, 2)}\n`);
+  stageWithoutDelegateGate(root);
+  // 対照: 旧版の状態が作られている（関門の登録・配置物・記録の項目が無い）
+  assert.equal(delegateGateEntries(claudeSettings).length, 0);
+  assert.ok(!fs.existsSync(path.join(root, DEPLOY_DIR, "delegate-gate.mjs")));
+
+  const updated = runOrSkip(t, root, ["update"]);
+  if (!updated) return;
+  assert.equal(updated.status, 0, updated.stderr);
+  // (a) 登録がちょうど 1 件戻り、利用者のフックが残る
+  assert.deepEqual(delegateGateEntries(claudeSettings), [{
+    matcher: "Agent|Task",
+    command: `node "$CLAUDE_PROJECT_DIR/.agent-hooks/cc-sdd-bootstrap/delegate-gate.mjs" pre-tool-use --tool claude`,
+    timeout: 10,
+  }]);
+  assert.ok(hookCommands(claudeSettings).includes(USER_HOOK), "利用者のフックが残っていません");
+  // (b) 2 ファイルが配布元（配布物のファイル）と同じ内容で書かれる
+  const deploy = path.join(root, DEPLOY_DIR);
+  const record = readJson(path.join(deploy, "install-record.json"));
+  for (const name of ["delegate-gate.mjs", "delegate-gate-rules.mjs"]) {
+    const deployed = fs.readFileSync(path.join(deploy, name));
+    assert.ok(deployed.equals(fs.readFileSync(path.join(packageRoot, DEPLOY_DIR, name))), `${name} が配布元と一致しません`);
+    // (c) 記録の files に 2 件が載り、指紋は配置された内容と一致する（2）
+    const key = `${DEPLOY_DIR}/${name}`;
+    assert.ok(Object.keys(record.files).includes(key), `記録の files に ${key} がありません`);
+    assert.equal(record.files[key], fingerprint(deployed), `${key} の指紋`);
+  }
+
+  const repeated = runOrSkip(t, root, ["update"]);
+  if (!repeated) return;
+  assert.equal(repeated.status, 0, repeated.stderr);
+  assert.equal(delegateGateEntries(claudeSettings).length, 1, "2 回目の update 後の関門の件数");
+  assert.ok(hookCommands(claudeSettings).includes(USER_HOOK), "2 回目の update で利用者のフックが消えました");
 });
