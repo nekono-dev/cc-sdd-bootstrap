@@ -44,7 +44,7 @@ node bin/cc-sdd-bootstrap.mjs update          # 適用内容の確認・更新
 
 ## フックの構成
 
-- 関門ごとに配置物を分ける（入口 `<名前>.mjs` と純粋な判定 `<名前>-rules.mjs`）。現在の関門: `install-cc-sdd`（導入）、`kiro-gate`（手順書の先読み）、`codex-trust`（Codex の承認の記録）、`freshness`（導入の鮮度の検知。セッション開始時に、導入の記録と配置物を照合し、通信できれば配布元の最新とも比べ、ずれを案内する。入力は止めない）。サブエージェントは、安いモデルを固定した静的な定義（Claude Code 用 4・Codex 用 1。`lib/agent-definitions.mjs`）と、別提供元の CLI を読み取り専用で起動する入口 `delegate.mjs`（固定の対応表）だけで構成する。
+- 関門ごとに配置物を分ける（入口 `<名前>.mjs` と純粋な判定 `<名前>-rules.mjs`）。現在の関門: `install-cc-sdd`（導入）、`kiro-gate`（手順書の先読み）、`codex-trust`（Codex の承認の記録）、`freshness`（導入の鮮度の検知。セッション開始時に、導入の記録と配置物を照合し、通信できれば配布元の最新とも比べ、ずれを案内する。入力は止めない）。`delegate-gate`（委任の関門。Claude Code だけに `Agent|Task` の起動の前へ登録し、調査・レビュー・デバッグの静的な定義の新規の起動を、同じ役割の `delegate.mjs` が先に試みられていなければ拒否して次の 1 手を示す。`delegate.mjs` が終了時に役割・時刻・終了コードを、一時ディレクトリ配下にリポジトリごとの小さな記録として書き、終了コード 0 以外の記録が 30 分以内なら静的な定義へ戻れる。成功の記録の後は再び委任を求める。判定できないときは通す。起動後の再開（`SendMessage`）は止められない）。サブエージェントは、安いモデルを固定した静的な定義（Claude Code 用 4・Codex 用 1。`lib/agent-definitions.mjs`）と、別提供元の CLI を読み取り専用で起動する入口 `delegate.mjs`（固定の対応表）だけで構成する。
 - 新しい関門は、同じ型で配置物を足し、`lib/catalog.mjs` と `package.json` の `files` に登録し、設定で切るものは `config-schema.mjs` に項目を足す。
 - 利用先で動く判定は、git の状態など利用先のファイルだけを読む。cc-sdd のファイルには印を足さない。
 
@@ -61,4 +61,4 @@ node bin/cc-sdd-bootstrap.mjs update          # 適用内容の確認・更新
 ---
 _依存の一覧ではなく、決まりと判断を書く_
 
-_updated_at: 2026-12-01（uninstall の撤去・区画の目印の廃止を反映）_
+_updated_at: 2026-12-01（uninstall の撤去・区画の目印の廃止、委任の関門を反映）_

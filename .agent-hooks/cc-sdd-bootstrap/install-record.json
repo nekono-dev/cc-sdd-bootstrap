@@ -1,11 +1,13 @@
 {
   "files": {
-    ".agent-hooks/cc-sdd-bootstrap/agent-section-claude.md": "12990e5033260153e1ed41a78718734739e13debd9feb2280cb4426d3c393483",
+    ".agent-hooks/cc-sdd-bootstrap/agent-section-claude.md": "b496ae3cd7fea4052e41916d4efbf2e39247db61248b80a4dd57ffd2ffe210d5",
     ".agent-hooks/cc-sdd-bootstrap/agent-section-codex.md": "d88bcddb5b03230709d36157bfdc863ffa8bdb3797ff3f38d71956de22484a39",
     ".agent-hooks/cc-sdd-bootstrap/codex-trust-rules.mjs": "53905bf0c38ad9e8dfe0e3d333e425b83ac7a78110fdb4ddb7a24f1b1b333113",
     ".agent-hooks/cc-sdd-bootstrap/codex-trust.mjs": "0c45470ec1f4586df09bfa1a339ba35ab9a7daec43c0e4599d092d2c46f67216",
     ".agent-hooks/cc-sdd-bootstrap/config-schema.mjs": "89671488f15f1a1eeebf21186d389186d08ddff67692e83626e47550527f0590",
-    ".agent-hooks/cc-sdd-bootstrap/delegate.mjs": "6d72be272749bc0c038ecb4807d43a0658c2d32e9685a588a2696e90448a2096",
+    ".agent-hooks/cc-sdd-bootstrap/delegate-gate-rules.mjs": "0d19a0de5486433d0472b7d81485d377debc4869f6855ce0060f86a057bd622f",
+    ".agent-hooks/cc-sdd-bootstrap/delegate-gate.mjs": "df6603318da9b1944144989c3b59bdddb8917e3d92c098155288a07f17db10b4",
+    ".agent-hooks/cc-sdd-bootstrap/delegate.mjs": "2f10060550173ce69a45d5e8dd086b87666485450ed3c87f6768e093dc8a3968",
     ".agent-hooks/cc-sdd-bootstrap/freshness-rules.mjs": "2f2062a3b922746396d7bb8837f308e2962f9871814a241686686220520afb8c",
     ".agent-hooks/cc-sdd-bootstrap/freshness.mjs": "b24a15fb89179f5f963ac25701056c205a2ac137e8acfe494365abb5fcc951d1",
     ".agent-hooks/cc-sdd-bootstrap/install-cc-sdd.mjs": "7a55da628801c1421abfb4fdfd8ff0f3939c302e092d5d2eb8b4f3ce384bdcbd",

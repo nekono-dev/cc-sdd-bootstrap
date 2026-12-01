@@ -6,9 +6,8 @@ Request type to skill: new feature ideas and splitting: `/kiro-discovery`; progr
 
 Subagents exist to save orchestrator tokens. Always launch them through a cc-sdd definition; never launch one without naming it.
 
-- Launch (Claude): use the Agent tool with `subagent_type` `cc-sdd-implement-haiku` for implementation and fixes; if the other provider is unavailable, use `cc-sdd-investigate-haiku`, `cc-sdd-review-sonnet`, or `cc-sdd-debug-sonnet` for investigation, review, and debugging.
-
-Investigation, review, and debugging: use the other provider first when it is available: `node .agent-hooks/cc-sdd-bootstrap/delegate.mjs --from claude --role <investigate|review|debug> --instructions <file>`.
+- Implementation (Claude): use the Agent tool with `subagent_type` `cc-sdd-implement-haiku` for implementation and fixes. Do not delegate implementation to another provider.
+- Investigation, review, and debugging (Claude): first run `node .agent-hooks/cc-sdd-bootstrap/delegate.mjs --from claude --role <investigate|review|debug> --instructions <file>`. Only if it exits with a non-zero code, use the Agent tool with `subagent_type` `cc-sdd-investigate-haiku`, `cc-sdd-review-sonnet`, or `cc-sdd-debug-sonnet`. A hook rejects these launches until the delegation has been tried.
 
 Put instruction files in `~/.cache/cc-sdd-bootstrap-scratch/` (not in the repository or `/tmp`).
 
