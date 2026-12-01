@@ -1,5 +1,5 @@
 // 導入の記録（install-record.json）と、セッション開始の入口（freshness.mjs）を、導入コマンドの実行を通して確かめる統合の試験（3.1）。
-// 失敗（記録の書き込み不可）・冪等（再実行で変更なし）・記録なしの案内・取り外し（記録を残す）・全て一致の無出力を、一時の導入先で確かめる。
+// 失敗（記録の書き込み不可）・冪等（再実行で変更なし）・記録なしの案内・全て一致の無出力を、一時の導入先で確かめる。
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

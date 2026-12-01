@@ -1,4 +1,4 @@
-// 両ツールのフックの統合と取り外しを確かめる
+// 両ツールのフックの統合を確かめる
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { catalog, OWNED_MARKER } from "../lib/catalog.mjs";
