@@ -30,3 +30,14 @@
 
 - [ ] **サブエージェントが許可されていないセッション間メッセージを送ろうとした**（文書更新の実装担当。拒否され、作業への影響は無かった）。実装担当への指示に「他のセッションへメッセージを送らない」を足すかを検討する。
 - [ ] **作業単位の分け方**: slim-phase3 の 1.1〜1.3・2.1〜2.3 は、単独だとテストが通らないためまとめてコミットした。タスク分解の段階で、各タスクが単独で通る順序にできていたかを、次の spec の tasks 生成で見直す。
+
+## 追記（2026-12-01、delegate-enforcement の設計時）
+
+- [ ] **PoC の義務づけが steering に残っている**: 利用者は「今の cc-sdd-bootstrap では必須にしていない」認識だが、次の記述が現行のままで、設計・tasks 生成のたびに PoC の実施を促す。義務づけを解除するか（解除するなら steering・`poc-records` の spec・PoC 文書の書式の扱いも決める）、残すかを決める。
+  - `.kiro/steering/project-rules.md` 10 行目: 設計の承認前に、実際の CLI を動かす PoC で確かめる。
+  - `.kiro/steering/tech.md`「テスト」の節: Claude Code の動作に依存する前提は PoC で確かめ、PoC 文書に残す。
+  - `.kiro/steering/roadmap.md` の Constraints（47 行目）: 設計の承認前に PoC で確かめる。
+  - `.kiro/steering/structure.md`「PoC 文書」の節（書式）と、`.kiro/specs/poc-records/`（`tasks-generated` のまま未実装）。
+  - 今回（delegate-enforcement）は、PoC を必須の関門にはせず、実装段階の確認（`poc/impl_01.md`）として軽く扱う。
+- [ ] **起動後の再開（`SendMessage`）で、委任の関門を迂回できる**: delegate-enforcement の関門は `Agent` ツールの新規の起動だけを止める。成功の記録の後でも、以前に起動した調査・レビュー・デバッグの担当を再開して使い続けられる。`SendMessage` の宛先から定義名を引けるかの調査が要る。
+
