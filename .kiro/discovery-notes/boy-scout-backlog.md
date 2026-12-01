@@ -1,0 +1,32 @@
+# 積み残し（ボーイスカウトルールで、このセッションの作業完了後に対応する）
+
+- 作成日: 2026-12-01
+- 起点: slim-phase3 の実装完了（最終検証 GO）時点の「残っていること・気づいた点」。利用者の指示で、忘れないように残す。
+- 運用: 作業完了後に 1 件ずつ対応し、対応したら `[x]` にして日付を添える。別件として扱う大きさなら spec にする。
+
+## このリポジトリ（cc-sdd-bootstrap）
+
+- [ ] **README に、コードに無い旧い記述が残っている**: `--force`・`--keep-templates`・`--codex`・`--model` のオプションと、それを前提にした説明（設定の聞き取りなど）。現行の `parseArgs` は `init`・`update`・`help` だけを受け付ける。README を現行のコードに合わせて書き直す（slim-phase3 の範囲外で未対応）。
+- [ ] **`formatSuccess` の使われない引数**: `lib/cli.mjs` の `formatSuccess(operation, plan, trust)` は `operation` を使わなくなった。署名と呼び出し側・テストを整理する。
+- [ ] **読み取り失敗時の分岐を固定するテストが無い**: 導入のフックで「文書が読めない → 区画は現行でない（入れ直す）」「配置物の区画の文章が読めない → 現行とみなす」の分岐を、統合テストで固定する（Codex のレビューの軽微な指摘）。
+- [ ] **セッション開始の案内の文**: 区画が古いときの `install` が「cc-sdd はまだ揃っていません」と出る。理由を出し分けるかを判断する（意味は合っているので、必須ではない）。
+- [ ] **`.cc-sdd-bootstrap.json` の旧キー案内（`OBSOLETE_CONFIG_KEYS`）**: 古いキーが残る導入先が無くなったら、案内ごと外すかを判断する。
+
+## 取り込み後・利用者の操作が要るもの
+
+- [ ] **本体の checkout（`develop`）は旧い形のまま**: 作業ブランチ `dev/slim-phase3-delegate-enforcement` を取り込んだ後、最初の入力で cc-sdd が入れ直される（通信が必要で、少し時間がかかる）。取り込み後に CLAUDE.md・AGENTS.md の目印が消えたことを確認する。
+- [ ] **Codex の `/hooks` での信頼の承認**: 本体の checkout で `update` を実行したあと、Codex で承認する（Codex 側の BRW のフックは外してある）。
+- [ ] **PR**: 作業ブランチの PR は利用者が作る（delegate-enforcement も同じブランチで進める予定。まとめて 1 つの PR にするか、分けるかを決める）。
+
+## BRW（branch-release-workflow）側の対応待ち
+
+- [ ] **Codex のスキル・`brw` コマンド・フックがリポジトリの外（ホーム配下）に染み出す問題**: BRW 側で対応中（引き継ぎ: `.kiro/discovery-notes/brw-repo-contained-discovery.md`）。対応後に、次を片付ける。
+  - `~/.agents/skills/branch-release-workflow`（リンク）、`~/.local/bin/brw`（Codex 用の clone を指すように書き換え済み）、`~/.local/share/branch-release-workflow`（clone）を整理する。
+  - `.codex/hooks.json` の BRW のフック登録を、BRW の新しい方式で入れ直す。
+  - 本体側 clone の `.kiro/discovery-notes/repo-contained-codex-and-brw.md`（未コミット・未 push）は、BRW 側へ渡すか、渡し済みなら消す。
+- [ ] **`~/.local/bin/brw` が PATH に無い**: このセッションのシェルでは `brw` が見つからない。BRW 側の対応で解消するか確認する。
+
+## 作業の進め方で気づいたこと
+
+- [ ] **サブエージェントが許可されていないセッション間メッセージを送ろうとした**（文書更新の実装担当。拒否され、作業への影響は無かった）。実装担当への指示に「他のセッションへメッセージを送らない」を足すかを検討する。
+- [ ] **作業単位の分け方**: slim-phase3 の 1.1〜1.3・2.1〜2.3 は、単独だとテストが通らないためまとめてコミットした。タスク分解の段階で、各タスクが単独で通る順序にできていたかを、次の spec の tasks 生成で見直す。
