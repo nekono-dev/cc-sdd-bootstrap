@@ -134,5 +134,5 @@ branch-release-workflow のリポジトリで `/kiro-discovery` を実行して�
 - 2026-11-29: slim-phase2 の実装（タスク 1.1〜5.1）を作業ブランチで進めた。作業ブランチの関門・子のモデルの拒否・動的な定義の生成・設定 `workflow`・`subagents` を撤去し、静的な定義（Claude 用 4・Codex 用 1）と固定の入口 `delegate.mjs` に縮めた。区画は 11 行。
 - [x] slim-phase3 -- `uninstall` の撤去と、CLAUDE.md・AGENTS.md の区画の目印・案内文の全廃（判定は文面、古いときは cc-sdd を入れ直す）. Dependencies: slim-phase2
 - 2026-11-30: Phase 3 の discovery。BRW を 1.5.0 へ更新（プラグイン・Codex の clone・`.gitignore` の `/.worktree/`）し、宣言の `autoApprove`・`preview` を削った。利用者の判断: 区画の目印は全廃し判定を文面で行う。brief: `.kiro/specs/slim-phase3/brief.md`。
-- [ ] delegate-enforcement -- 調査・レビュー・デバッグの静的な定義の起動を、`delegate.mjs` を先に実行していなければフックが拒否する（終了コード 0 以外なら戻れる）。区画の箇条も整理する. Dependencies: slim-phase3
+- [x] delegate-enforcement -- 調査・レビュー・デバッグの静的な定義の起動を、`delegate.mjs` を先に実行していなければフックが拒否する（終了コード 0 以外なら戻れる）。区画の箇条も整理する. Dependencies: slim-phase3
 - 2026-12-01: BRW からの報告（`.kiro/discovery-notes/subagent-delegation-enforcement-discovery.md`）を受けた discovery。利用者の判断: 拒否するフックを足し区画も整理、戻れる条件は終了コード 0 以外、slim-phase3 の後に進める。`git diff` の食い違いは別件。brief: `.kiro/specs/delegate-enforcement/brief.md`。
