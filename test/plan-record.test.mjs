@@ -116,13 +116,3 @@ test("同梱が読めなかった配置物は記録に含めない", () => {
   assert.ok(!Object.keys(record.files).includes(FRESHNESS));
   assert.ok(Object.keys(record.files).includes(RULES));
 });
-
-test("uninstall の計画は記録に触れない（既存の記録があっても削除も書き込みもしない）", () => {
-  const result = run("uninstall", {
-    config: null, claudeSettings: null, codexHooks: null, gitignore: null,
-    agentDocs: { claude: null, codex: null }, deployDirFiles: { [RECORD_PATH]: Buffer.from("記録") },
-    generatedFiles: {}, sourceFiles: {},
-  });
-  assert.equal(result.ok, true);
-  assert.ok(!result.changes.some((change) => change.path === RECORD_PATH));
-});

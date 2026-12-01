@@ -258,9 +258,9 @@ export function bypassFlagSupported({ env } = {}) {
 }
 
 /**
- * 承認の記録を書く（mode "write"）・外す（mode "remove"）。例外は投げない。
+ * 承認の記録を書く（mode "write"）。例外は投げない。
  * 設定が false のときは何も読み書きせず disabled を返す。
- * @param {{ repoRoot: string, mode: "write" | "remove", env?: NodeJS.ProcessEnv, home?: string, beforeCommit?: () => void }} options
+ * @param {{ repoRoot: string, mode: "write", env?: NodeJS.ProcessEnv, home?: string, beforeCommit?: () => void }} options
  * @returns {{ status: string, configPath: string | null, counts: object | null, reason: string | null, notes: string[] }}
  */
 export function applyCodexTrust(options = {}) {
@@ -276,21 +276,16 @@ export function applyCodexTrust(options = {}) {
 
   try {
     const { repoRoot, mode, env = process.env, home = os.homedir(), beforeCommit } = options;
-    if (mode !== "write" && mode !== "remove") {
+    if (mode !== "write") {
       return done("failed", { reason: `未対応の操作です: ${String(mode)}` });
     }
     if (!readTrustSetting(repoRoot)) {
       return done("disabled", { reason: "設定 codex.trustHooks が false のため変更していません" });
     }
 
-    // 本体の checkout の特定。worktree からの取り除きは、設定ファイルも hooks.json も読み書きせず見送る
+    // 本体の checkout の特定。worktree の中では、本体側の設定ファイルと hooks.json を読み書きする対象として解決する
     const target = resolveHooksTarget(repoRoot);
     notes.push(...target.notes);
-    if (mode === "remove" && target.isWorktree) {
-      return done("skipped", {
-        reason: `worktree の中では承認の記録を取り除きません。Codex が読む本体の checkout の承認を消してしまうため、本体の checkout（${target.mainRoot}）で uninstall を実行したときに取り除きます`,
-      });
-    }
 
     // 設定の場所。ディレクトリが無ければ作らず、未導入または一度も起動されていないとして返す
     const location = configLocation(env, home);
@@ -303,9 +298,6 @@ export function applyCodexTrust(options = {}) {
     const configFile = followLinks(location.configPath);
     configPath = configFile;
     const original = readText(configFile);
-    if (mode === "remove" && original === null) {
-      return done("skipped", { reason: "取り除く記録がありません" });
-    }
 
     // 本体の hooks.json から自分のフックの記録を求める
     const { hooksJsonPath } = target;
@@ -327,26 +319,17 @@ export function applyCodexTrust(options = {}) {
 
     // 計算と書き込み。置き換え直前に本文が変わっていたら 1 回だけ計算し直す
     let base = original ?? "";
-    let plan = planTrustEdit(base, computed.entries, mode);
+    let plan = planTrustEdit(base, computed.entries, "write");
     for (let attempt = 1; ; attempt += 1) {
       if (!plan.ok) return done("failed", { reason: plan.reason });
-      if (plan.text === base) {
-        if (mode === "write") return done("unchanged", { counts: plan.counts });
-        return done("skipped", { counts: plan.counts, reason: "取り除く記録がありません" });
-      }
+      if (plan.text === base) return done("unchanged", { counts: plan.counts });
       const outcome = replaceFile(configFile, location.configPath, plan.text, base, beforeCommit);
-      if (!outcome.changed) {
-        if (mode === "write") return done("written", { counts: plan.counts });
-        return done(plan.counts.removed > 0 ? "removed" : "skipped", {
-          counts: plan.counts,
-          reason: plan.counts.removed > 0 ? null : "取り除く記録がありません",
-        });
-      }
+      if (!outcome.changed) return done("written", { counts: plan.counts });
       if (attempt >= 2) {
         return done("failed", { reason: "設定ファイルが同時に更新されています。もう一度実行してください" });
       }
       base = outcome.latest;
-      plan = planTrustEdit(base, computed.entries, mode);
+      plan = planTrustEdit(base, computed.entries, "write");
     }
   } catch (error) {
     if (error instanceof TrustFailure) return done("failed", { reason: error.message });

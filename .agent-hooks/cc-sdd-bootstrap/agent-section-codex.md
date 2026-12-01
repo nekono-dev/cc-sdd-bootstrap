@@ -1,9 +1,3 @@
-<!-- cc-sdd-bootstrap:begin（この区画は cc-sdd の導入のたびに書き足される。編集しない） -->
-
-This section is written by cc-sdd-bootstrap installs. Do not edit it directly.
-
-Do not edit `.agent-hooks/cc-sdd-bootstrap/` directly either. Change it by running the install command again, and review the changes with git.
-
 Before starting work, read the project rules in `.kiro/steering/` (`product.md`, `tech.md`, `structure.md`, and any project documents).
 
 Skills that are not in the skill list: read `.agents/skills/<name>/SKILL.md` directly and follow its steps to the end. If the file cannot be found, check the install and retry. Do not proceed with development until the file is readable.
@@ -21,5 +15,3 @@ Put instruction files in `~/.cache/cc-sdd-bootstrap-scratch/` (not in the reposi
 Run write-capable subagents one at a time.
 
 Subagents do not reliably read CLAUDE.md or AGENTS.md: state the scope, the rules, the forbidden operations, and the output format in the instruction file.
-
-<!-- cc-sdd-bootstrap:end -->

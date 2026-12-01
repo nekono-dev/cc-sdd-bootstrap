@@ -1,8 +1,8 @@
-// 両ツールのフックの統合と取り外しを確かめる
+// 両ツールのフックの統合を確かめる
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { catalog, OWNED_MARKER } from "../lib/catalog.mjs";
-import { buildCommand, mergeHooks, removeHooks } from "../lib/hooks-merge.mjs";
+import { buildCommand, mergeHooks } from "../lib/hooks-merge.mjs";
 
 const file = ".claude/settings.json";
 const hooksFor = (tool) => {
@@ -99,20 +99,6 @@ for (const tool of ["claude", "codex"]) {
     assert.equal(again.changed, false);
     assert.equal(again.text, result.text);
   });
-
-  test(`${tool}: text が null なら設定を作り、取り外しは一式だけを消す`, () => {
-    const merged = mergeHooks({ file, text: null, tool, hooks: hooksFor(tool) });
-    assert.equal(typeof merged.text, "string");
-    const source = JSON.parse(merged.text);
-    source.hooks.SessionStart.unshift({ hooks: [{ type: "command", command: "echo user" }] });
-    const removed = removeHooks({ file, text: JSON.stringify(source) });
-    assert.equal(removed.changed, true);
-    const output = JSON.parse(removed.text);
-    assert.deepEqual(output.hooks.SessionStart, [{ hooks: [{ type: "command", command: "echo user" }] }]);
-    for (const groups of Object.values(output.hooks)) {
-      assert.ok(groups.every((group) => group.hooks.every((hook) => !hook.command?.includes(OWNED_MARKER))));
-    }
-  });
 }
 
 test("読めない JSON と不正な形はファイル名付き HOOKS_UNREADABLE", () => {
@@ -128,7 +114,7 @@ test("読めない JSON と不正な形はファイル名付き HOOKS_UNREADABLE
 
 test("__proto__ を通常の鍵として扱う", () => {
   const text = '{"__proto__":{"safe":true},"hooks":{"__proto__":[{"hooks":[]}]}}';
-  const result = removeHooks({ file, text });
+  const result = mergeHooks({ file, text, tool: "claude", hooks: hooksFor("claude") });
   const output = JSON.parse(result.text);
   assert.equal({}.safe, undefined);
   assert.ok(Object.hasOwn(output, "__proto__"));

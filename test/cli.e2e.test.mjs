@@ -5,8 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { catalog } from "../lib/catalog.mjs";
+import { catalog, DEPLOY_DIR } from "../lib/catalog.mjs";
 import { renderDefinitions } from "../lib/agent-definitions.mjs";
+import { fingerprint } from "../.agent-hooks/cc-sdd-bootstrap/freshness-rules.mjs";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const entry = path.join(packageRoot, "bin/cc-sdd-bootstrap.mjs");
@@ -59,7 +60,7 @@ function readJson(file) {
   return JSON.parse(fs.readFileSync(file, "utf8"));
 }
 
-test("一時の git リポジトリで init・利用者設定を保つ update・uninstall を通して実行できる", (t) => {
+test("一時の git リポジトリで init・利用者設定を保つ update を通して実行できる", (t) => {
   const root = temporary(t);
   const initialized = runOrSkip(t, root, ["init"]);
   if (!initialized) return;
@@ -121,35 +122,6 @@ test("一時の git リポジトリで init・利用者設定を保つ update・
   assert.equal(fs.readFileSync(config, "utf8"), brokenText);
   fs.writeFileSync(config, configText);
 
-  const claudeDoc = "# 標準の Claude 文書\n\n標準部分を残す。\n";
-  const agentsDoc = "# 標準の Codex 文書\n\n標準部分を残す。\n";
-  const claudeSection = fs.readFileSync(path.join(deploy, "agent-section-claude.md"), "utf8");
-  const codexSection = fs.readFileSync(path.join(deploy, "agent-section-codex.md"), "utf8");
-  fs.writeFileSync(path.join(root, "CLAUDE.md"), `${claudeDoc}\n${claudeSection}`);
-  fs.writeFileSync(path.join(root, "AGENTS.md"), `${agentsDoc}\n${codexSection}`);
-
-  const removed = runOrSkip(t, root, ["uninstall"]);
-  if (!removed) return;
-  assert.equal(removed.status, 0, removed.stderr);
-  for (const [file, event] of [[claudeSettings, "UserPromptSubmit"], [codexHooks, "SessionStart"]]) {
-    const hooks = readJson(file);
-    assert.equal(hooks.userSetting, "保持する値");
-    assert.ok(hooks.hooks[event].some((group) => group.hooks?.some((hook) => hook.command === "利用者の同じ組のフック")));
-    assert.ok(hooks.hooks[event].some((group) => group.matcher === "利用者の組"));
-    assert.ok(!JSON.stringify(hooks).includes(".agent-hooks/cc-sdd-bootstrap/"));
-  }
-  for (const [file, standard, markers] of [
-    [path.join(root, "CLAUDE.md"), claudeDoc, "cc-sdd-bootstrap:"],
-    [path.join(root, "AGENTS.md"), agentsDoc, "cc-sdd-bootstrap:"],
-  ]) {
-    const content = fs.readFileSync(file, "utf8");
-    assert.ok(content.includes(standard));
-    assert.ok(!content.includes(markers));
-  }
-  assert.ok(fs.existsSync(config));
-  assert.ok(fs.existsSync(path.join(deploy, "install-cc-sdd.mjs")));
-  assert.ok(fs.existsSync(ignore));
-  assert.match(fs.readFileSync(ignore, "utf8"), /^# 利用者の除外設定$/m);
 });
 
 test("git の最上位でない場所では何も変更しない", (t) => {
@@ -247,7 +219,7 @@ test("定義のファイルに差分が無く設定の変更で新しい知ら�
   assert.match(changed.stdout, novel);
 });
 
-test("一時の git リポジトリで init すると承認の記録がカタログの Codex の登録数だけ書かれ、uninstall で取り除かれる", (t) => {
+test("一時の git リポジトリで init すると承認の記録がカタログの Codex の登録数だけ書かれる", (t) => {
   const root = temporary(t);
   const initialized = runOrSkip(t, root, ["init"]);
   if (!initialized) return;
@@ -264,13 +236,6 @@ test("一時の git リポジトリで init すると承認の記録がカタロ
     assert.ok(fs.existsSync(path.join(root, ".agent-hooks/cc-sdd-bootstrap", name)), `${name} が導入先に写されていません`);
   }
 
-  const removed = runOrSkip(t, root, ["uninstall"]);
-  if (!removed) return;
-  assert.equal(removed.status, 0, removed.stderr);
-  assert.match(removed.stdout, /Codex のフックの承認の記録を取り除きました/);
-  assert.equal((fs.readFileSync(config, "utf8").match(/trusted_hash/g) ?? []).length, 0);
-  const hooks = path.join(root, ".codex/hooks.json");
-  assert.ok(!fs.existsSync(hooks) || !fs.readFileSync(hooks, "utf8").includes(".agent-hooks/cc-sdd-bootstrap/"));
 });
 
 // ---- 古い導入先への更新（feasibility の撤去。要件 5.1〜5.6） ----
@@ -315,20 +280,38 @@ function stageStaleInstall(root) {
   fs.writeFileSync(path.join(root, ".cache/cc-sdd-install.state.json"), `${JSON.stringify({ format: 2, version: "3.1.0", lang: "ja", files: [] })}\n`);
 }
 
-/** 次の入力時のフック（user-prompt-submit）を動かす。区画の書き換えはこのフックが行う */
-function runPromptHook(root, tool) {
+/** 次の入力時のフック（user-prompt-submit）を動かす。区画の移行はこのフックの導入が行う */
+function runPromptHook(root, tool, env) {
   return spawnSync(process.execPath, [path.join(root, ".agent-hooks/cc-sdd-bootstrap/install-cc-sdd.mjs"), "user-prompt-submit", "--tool", tool], {
     cwd: root,
     encoding: "utf8",
     input: JSON.stringify({ prompt: "確認" }),
-    env: isolationOf(root).env,
+    env,
   });
+}
+
+/**
+ * フックの導入で本物の npx（通信）を呼ばないための偽の npx の環境。
+ * 標準文書を cc-sdd 本体の書き出しに見立てて作り直すだけで、区画は導入のフックが書き足す。
+ */
+function fakeNpxEnv(t, root) {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "cli-e2e-npx-"));
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(bin, "npx"), [
+    "#!/bin/sh",
+    'case "$*" in',
+    "  *--claude-skills*) printf '# 標準の Claude 文書\\n' > CLAUDE.md ;;",
+    "  *) printf '# 標準の Codex 文書\\n' > AGENTS.md ;;",
+    "esac",
+    "",
+  ].join("\n"), { mode: 0o755 });
+  return { ...isolationOf(root).env, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}` };
 }
 
 /** 出力の中で、指定の書き出しで始まる行（無ければ空文字） */
 const lineStarting = (text, prefix) => text.split("\n").find((line) => line.startsWith(prefix)) ?? "";
 
-test("旧い導入先に update を適用すると、feasibility の登録と配置物が外れ、利用者のフックが残り、外したものが表示される", (t) => {
+test("旧い導入先に update を適用すると、feasibility の登録と配置物が外れ、利用者のフックが残り、外したものが表示される。次の入力の導入のフックで区画が目印なしの新しい本文に移る", (t) => {
   const root = temporary(t);
   const initialized = runOrSkip(t, root, ["init"]);
   if (!initialized) return;
@@ -364,8 +347,9 @@ test("旧い導入先に update を適用すると、feasibility の登録と配
 
   // 区画: update だけでは書き換わらない（対照）。次の入力時のフックが新しい本文へ書き換える
   assert.ok(fs.readFileSync(path.join(root, "CLAUDE.md"), "utf8").includes(OLD_SECTION_BODY));
+  const hookEnv = fakeNpxEnv(t, root);
   for (const tool of ["claude", "codex"]) {
-    const hooked = runPromptHook(root, tool);
+    const hooked = runPromptHook(root, tool, hookEnv);
     if (hooked.error) {
       t.skip(`子プロセスを起動できません: ${hooked.error.code}`);
       return;
@@ -377,11 +361,12 @@ test("旧い導入先に update を適用すると、feasibility の登録と配
     "AGENTS.md": fs.readFileSync(path.join(root, ".agent-hooks/cc-sdd-bootstrap/agent-section-codex.md"), "utf8"),
   };
   for (const [doc, section] of Object.entries(expected)) {
+    const heading = doc === "CLAUDE.md" ? "# 標準の Claude 文書" : "# 標準の Codex 文書";
     const text = fs.readFileSync(path.join(root, doc), "utf8");
-    assert.ok(text.includes(section.trimEnd()), `${doc} の区画が新しい本文になっていません`);
+    // 導入のフックが標準文書を作り直し、空行を 1 つ挟んで目印なしの区画を一つ書き足す
+    assert.equal(text, `${heading}\n\n${section}`, `${doc} が新しい区画の形になっていません`);
+    assert.ok(!text.includes(SECTION_BEGIN) && !text.includes(SECTION_END), `${doc} に目印が残っています`);
     assert.ok(!text.includes("feasibility"), `${doc} に feasibility が残っています`);
-    assert.ok(text.startsWith(doc === "CLAUDE.md" ? "# 標準の Claude 文書" : "# 標準の Codex 文書"), `${doc} の標準の部分が消えています`);
-    assert.equal(text.split(SECTION_BEGIN).length - 1, 1, `${doc} の開始の目印が 1 つではありません`);
   }
 
   // 再実行: 差分が無ければ変更は無い
@@ -559,4 +544,115 @@ test("撤去対象が最初から無い導入先でも update は成功し、変
     assert.doesNotMatch(result.stdout, /^(削除|更新): /m);
   }
   assert.deepEqual(files.map((file) => fs.readFileSync(path.join(root, file), "utf8")), before);
+});
+
+// ---- 委任の関門（delegate-gate）の登録と配置（slim-phase3 の 3.1。要件 4.2・7.1〜7.3・7.5） ----
+
+const DELEGATE_GATE_MARK = "/.agent-hooks/cc-sdd-bootstrap/delegate-gate.mjs";
+
+/** Claude の PreToolUse に載る関門の項目（matcher・command・timeout の 3 つ）を数える */
+function delegateGateEntries(file, event = "PreToolUse") {
+  const groups = readJson(file).hooks?.[event] ?? [];
+  return groups.flatMap((group) => (group.hooks ?? [])
+    .filter((hook) => (hook.command ?? "").includes(DELEGATE_GATE_MARK))
+    .map((hook) => ({ matcher: group.matcher, command: hook.command, timeout: hook.timeout })));
+}
+
+test("一時の git リポジトリで init すると関門が Claude の PreToolUse（Agent|Task）に 1 件だけ登録され、Codex には無く、2 ファイルが配置される（3.1）", (t) => {
+  const root = temporary(t);
+  const initialized = runOrSkip(t, root, ["init"]);
+  if (!initialized) return;
+  assert.equal(initialized.status, 0, initialized.stderr);
+  const entries = delegateGateEntries(path.join(root, ".claude/settings.json"));
+  assert.deepEqual(entries, [{
+    matcher: "Agent|Task|SendMessage",
+    command: `node "$CLAUDE_PROJECT_DIR/.agent-hooks/cc-sdd-bootstrap/delegate-gate.mjs" pre-tool-use --tool claude`,
+    timeout: 10,
+  }]);
+  assert.deepEqual(delegateGateEntries(path.join(root, ".claude/settings.json"), "PostToolUse"), [{
+    matcher: "Agent|Task",
+    command: `node "$CLAUDE_PROJECT_DIR/.agent-hooks/cc-sdd-bootstrap/delegate-gate.mjs" post-tool-use --tool claude`,
+    timeout: 10,
+  }]);
+  assert.equal(hookCommands(path.join(root, ".codex/hooks.json")).some((command) => command.includes(DELEGATE_GATE_MARK)), false);
+  const deploy = path.join(root, ".agent-hooks/cc-sdd-bootstrap");
+  for (const name of ["delegate-gate.mjs", "delegate-gate-rules.mjs"]) {
+    assert.ok(fs.existsSync(path.join(deploy, name)), `${name} がありません`);
+  }
+  const record = readJson(path.join(deploy, "install-record.json"));
+  for (const name of ["delegate-gate.mjs", "delegate-gate-rules.mjs"]) {
+    const key = `${DEPLOY_DIR}/${name}`;
+    assert.ok(Object.keys(record.files).includes(key), `記録の files に ${key} がありません`);
+    // 指紋は配置された内容から導入コマンドと同じ関数で求めた値と一致する
+    assert.equal(record.files[key], fingerprint(fs.readFileSync(path.join(deploy, name))), `${key} の指紋`);
+  }
+});
+
+/** 旧版の導入の状態を作る: 関門の登録だけを外し（利用者のフックは残す）、配置物 2 件と記録の 2 件を外す */
+function stageWithoutDelegateGate(root) {
+  const claudeSettings = path.join(root, ".claude/settings.json");
+  const hooks = readJson(claudeSettings);
+  hooks.hooks.PreToolUse = (hooks.hooks.PreToolUse ?? [])
+    .filter((group) => !(group.hooks ?? []).some((hook) => (hook.command ?? "").includes(DELEGATE_GATE_MARK)));
+  hooks.hooks.PostToolUse = (hooks.hooks.PostToolUse ?? [])
+    .filter((group) => !(group.hooks ?? []).some((hook) => (hook.command ?? "").includes(DELEGATE_GATE_MARK)));
+  fs.writeFileSync(claudeSettings, `${JSON.stringify(hooks, null, 2)}\n`);
+  const deploy = path.join(root, DEPLOY_DIR);
+  const names = ["delegate-gate.mjs", "delegate-gate-rules.mjs"];
+  for (const name of names) fs.rmSync(path.join(deploy, name));
+  const recordPath = path.join(deploy, "install-record.json");
+  const record = readJson(recordPath);
+  for (const name of names) delete record.files[`${DEPLOY_DIR}/${name}`];
+  fs.writeFileSync(recordPath, `${JSON.stringify(record, null, 2)}\n`);
+}
+
+test("旧版の導入先に update すると、関門の登録が 1 件戻り、利用者のフックが残り、2 ファイルが配布元と同じ内容で書かれ、記録の指紋と一致する。再実行しても重複しない（3.1・7.1〜7.3）", (t) => {
+  const root = temporary(t);
+  const initialized = runOrSkip(t, root, ["init"]);
+  if (!initialized) return;
+  assert.equal(initialized.status, 0, initialized.stderr);
+  const claudeSettings = path.join(root, ".claude/settings.json");
+  const claude = readJson(claudeSettings);
+  claude.hooks.PreToolUse ??= [];
+  claude.hooks.PreToolUse.push({ matcher: "Bash", hooks: [{ type: "command", command: USER_HOOK, timeout: 10 }] });
+  fs.writeFileSync(claudeSettings, `${JSON.stringify(claude, null, 2)}\n`);
+  stageWithoutDelegateGate(root);
+  // 対照: 旧版の状態が作られている（関門の登録・配置物・記録の項目が無い）
+  assert.equal(delegateGateEntries(claudeSettings).length, 0);
+  assert.equal(delegateGateEntries(claudeSettings, "PostToolUse").length, 0);
+  assert.ok(!fs.existsSync(path.join(root, DEPLOY_DIR, "delegate-gate.mjs")));
+
+  const updated = runOrSkip(t, root, ["update"]);
+  if (!updated) return;
+  assert.equal(updated.status, 0, updated.stderr);
+  // (a) 登録がちょうど 1 件戻り、利用者のフックが残る
+  assert.deepEqual(delegateGateEntries(claudeSettings), [{
+    matcher: "Agent|Task|SendMessage",
+    command: `node "$CLAUDE_PROJECT_DIR/.agent-hooks/cc-sdd-bootstrap/delegate-gate.mjs" pre-tool-use --tool claude`,
+    timeout: 10,
+  }]);
+  assert.deepEqual(delegateGateEntries(claudeSettings, "PostToolUse"), [{
+    matcher: "Agent|Task",
+    command: `node "$CLAUDE_PROJECT_DIR/.agent-hooks/cc-sdd-bootstrap/delegate-gate.mjs" post-tool-use --tool claude`,
+    timeout: 10,
+  }]);
+  assert.ok(hookCommands(claudeSettings).includes(USER_HOOK), "利用者のフックが残っていません");
+  // (b) 2 ファイルが配布元（配布物のファイル）と同じ内容で書かれる
+  const deploy = path.join(root, DEPLOY_DIR);
+  const record = readJson(path.join(deploy, "install-record.json"));
+  for (const name of ["delegate-gate.mjs", "delegate-gate-rules.mjs"]) {
+    const deployed = fs.readFileSync(path.join(deploy, name));
+    assert.ok(deployed.equals(fs.readFileSync(path.join(packageRoot, DEPLOY_DIR, name))), `${name} が配布元と一致しません`);
+    // (c) 記録の files に 2 件が載り、指紋は配置された内容と一致する（2）
+    const key = `${DEPLOY_DIR}/${name}`;
+    assert.ok(Object.keys(record.files).includes(key), `記録の files に ${key} がありません`);
+    assert.equal(record.files[key], fingerprint(deployed), `${key} の指紋`);
+  }
+
+  const repeated = runOrSkip(t, root, ["update"]);
+  if (!repeated) return;
+  assert.equal(repeated.status, 0, repeated.stderr);
+  assert.equal(delegateGateEntries(claudeSettings).length, 1, "2 回目の update 後の関門の件数");
+  assert.equal(delegateGateEntries(claudeSettings, "PostToolUse").length, 1, "2 回目の update 後の記録の登録の件数");
+  assert.ok(hookCommands(claudeSettings).includes(USER_HOOK), "2 回目の update で利用者のフックが消えました");
 });

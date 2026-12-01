@@ -13,7 +13,7 @@
 
 ## ブランチ
 
-- 作業ブランチは `develop` と `dev/*`、切り出し元は `develop`、保護ブランチは `main`（`.branch-release-workflow.json`）。作業ブランチへの push と、作業ブランチから `develop` への PR の作成は許可なしで行う（宣言の `autoApprove` でフックが確認を省く）。`main` への commit・push・merge と、`develop` へのマージは利用者の許可を得てから行う。
+- 作業ブランチは `develop` と `dev/*`、切り出し元は `develop`、保護ブランチは `main`（`.branch-release-workflow.json`）。作業ブランチへの push と、作業ブランチから `develop` への PR の作成は許可なしで行う（BRW 1.5.0 では `autoApprove` を省くとフックが確認を省くため、宣言には書かない）。`main` への commit・push・merge と、`develop` へのマージは利用者の許可を得てから行う。
 
 ## 書き方
 

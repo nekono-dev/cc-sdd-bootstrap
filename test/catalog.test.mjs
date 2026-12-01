@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { catalog, DEPLOY_DIR, CONFIG_PATH, CLAUDE_SETTINGS_PATH, CODEX_HOOKS_PATH, AGENT_SECTION_FILES, AGENT_DOCS } from "../lib/catalog.mjs";
 import { renderDefinitions } from "../lib/agent-definitions.mjs";
 import pkg from "../package.json" with { type: "json" };
@@ -285,37 +286,48 @@ function normalizeCommon(text) {
     .replace(/(?:subagent|agent)_type/g, "<AGENT_FIELD>");
 }
 
-// subagent-delegation の節の起動行の固定文。2.2 の英語の本文は、ツールごとにこの文をそのまま 1 行ずつ書く約束とする
-// 比べるときは、この固定文の行をプレースホルダーに置き換えて行の位置を保つ（追記・位置の移動は不一致になる）
-const LAUNCH_LINE = {
-  claude: "- Launch (Claude): use the Agent tool with `subagent_type` `cc-sdd-implement-haiku` for implementation and fixes; if the other provider is unavailable, use `cc-sdd-investigate-haiku`, `cc-sdd-review-sonnet`, or `cc-sdd-debug-sonnet` for investigation, review, and debugging.",
-  codex: "- Launch (Codex): use `cc_sdd_implement` as `agent_type` for implementation and fixes and set `fork_turns` to `none`; if the other provider is unavailable, do investigation, review, and debugging yourself.",
-};
-const LAUNCH_PLACEHOLDER = "<LAUNCH_LINE>";
+// subagent-delegation の節の段落の固定の並び（3.2）。段落は空行で区切る。
+// 共通の 4 段落は両ツールで同一の文字列にし、ツール固有の段落（起動の箇条・別の提供元の段落）だけが違う
+const DELEGATION_FIRST = "Subagents exist to save orchestrator tokens. Always launch them through a cc-sdd definition; never launch one without naming it.";
+const DELEGATION_STORE = "Put instruction files in `~/.cache/cc-sdd-bootstrap-scratch/` (not in the repository or `/tmp`).";
+const DELEGATION_ONE_AT_A_TIME = "Run write-capable subagents one at a time.";
+const DELEGATION_CONTENT = "Subagents do not reliably read CLAUDE.md or AGENTS.md: state the scope, the rules, the forbidden operations, and the output format in the instruction file.";
+// Claude 固有の起動の 2 つの箇条（1 つの段落の中で 1 改行で並ぶ）
+const CLAUDE_LAUNCH_BLOCK = [
+  "- Implementation (Claude): use the Agent tool with `subagent_type` `cc-sdd-implement-haiku` for implementation and fixes. Do not delegate implementation to another provider.",
+  "- Investigation, review, and debugging (Claude): first run `node .agent-hooks/cc-sdd-bootstrap/delegate.mjs --from claude --role <investigate|review|debug> --instructions <file>`. Only if it exits with a non-zero code, use the Agent tool with `subagent_type` `cc-sdd-investigate-haiku`, `cc-sdd-review-sonnet`, or `cc-sdd-debug-sonnet`. A hook rejects these launches until the delegation has been tried.",
+].join("\n");
+// Codex 固有の起動の箇条と、別の提供元を先に試す段落
+const CODEX_LAUNCH_LINE = "- Launch (Codex): use `cc_sdd_implement` as `agent_type` for implementation and fixes and set `fork_turns` to `none`; if the other provider is unavailable, do investigation, review, and debugging yourself.";
+const CODEX_OTHER_PROVIDER = "Investigation, review, and debugging: use the other provider first when it is available: `node .agent-hooks/cc-sdd-bootstrap/delegate.mjs --from codex --role <investigate|review|debug> --instructions <file>`.";
 
-// 行を、前後の空白を除いて並べる。固定文と完全一致する行は数えたうえでプレースホルダーに置き換え、それ以外の行は許される差だけを正規化する
-function splitDelegationLines(text, tool) {
-  const launch = LAUNCH_LINE[tool];
-  const lines = text.split("\n").map((line) => line.trim()).filter((line) => line !== "");
-  return {
-    launchCount: lines.filter((line) => line === launch).length,
-    lines: lines.map((line) => (line === launch ? LAUNCH_PLACEHOLDER : normalizeCommon(line))),
-  };
+const EXPECTED_CLAUDE_PARAGRAPHS = [DELEGATION_FIRST, CLAUDE_LAUNCH_BLOCK, DELEGATION_STORE, DELEGATION_ONE_AT_A_TIME, DELEGATION_CONTENT];
+const EXPECTED_CODEX_PARAGRAPHS = [DELEGATION_FIRST, CODEX_LAUNCH_LINE, CODEX_OTHER_PROVIDER, DELEGATION_STORE, DELEGATION_ONE_AT_A_TIME, DELEGATION_CONTENT];
+const COMMON_PARAGRAPHS = [DELEGATION_FIRST, DELEGATION_STORE, DELEGATION_ONE_AT_A_TIME, DELEGATION_CONTENT];
+
+/** 節を段落（空行区切り）に分ける */
+function delegationParagraphs(text) {
+  return text.split("\n\n");
 }
 
-// 節の両ツールの差を調べる。一致なら null、不一致なら理由の文字列を返す
-// 起動行の固定文はちょうど 1 行ある必要があり、残りの行は並び・重複を含めて完全一致を比べる
+/**
+ * 両ツールの subagent-delegation の節を比べる（テストが実際に使う唯一の比較）。
+ * 段落の並び・個数・内容が固定の並びと完全一致し、共通の段落の相対順も両ツールで同じでなければならない。
+ * 一致なら null、不一致なら理由の文字列を返す
+ * @returns {string | null}
+ */
 function delegationMismatch(claudeText, codexText) {
-  const claude = splitDelegationLines(claudeText, "claude");
-  const codex = splitDelegationLines(codexText, "codex");
-  if (claude.launchCount !== 1) {
-    return `claude の起動行の固定文が ${claude.launchCount} 行（ちょうど 1 行必要）`;
+  const claude = delegationParagraphs(claudeText);
+  const codex = delegationParagraphs(codexText);
+  if (JSON.stringify(claude) !== JSON.stringify(EXPECTED_CLAUDE_PARAGRAPHS)) {
+    return "claude の段落の並び・個数・内容が固定の並びと違う";
   }
-  if (codex.launchCount !== 1) {
-    return `codex の起動行の固定文が ${codex.launchCount} 行（ちょうど 1 行必要）`;
+  if (JSON.stringify(codex) !== JSON.stringify(EXPECTED_CODEX_PARAGRAPHS)) {
+    return "codex の段落の並び・個数・内容が固定の並びと違う";
   }
-  if (JSON.stringify(claude.lines) !== JSON.stringify(codex.lines)) {
-    return "共通の行の内容・並び・重複、または起動行の位置が違う";
+  const commonOf = (paragraphs) => paragraphs.filter((paragraph) => COMMON_PARAGRAPHS.includes(paragraph));
+  if (JSON.stringify(commonOf(claude)) !== JSON.stringify(commonOf(codex))) {
+    return "共通の段落の並びが両ツールで違う";
   }
   return null;
 }
@@ -328,34 +340,43 @@ test("Claude 用と Codex 用は、許される差を正規化すると同じ内
   }
 });
 
-test("subagent-delegation の節は、ツール固有の行を除き、共通の行の並び・重複まで両ツールで一致する（1.2）", () => {
+test("subagent-delegation の節は、段落の固定の並びと内容に従い、共通の段落の順序も両ツールで一致する（1.2・3.2）", () => {
   const section = catalog.agentSections.find((item) => item.id === "subagent-delegation");
   assert.ok(section, "subagent-delegation の節が無い");
+  assert.deepEqual(delegationParagraphs(section.claude), EXPECTED_CLAUDE_PARAGRAPHS);
+  assert.deepEqual(delegationParagraphs(section.codex), EXPECTED_CODEX_PARAGRAPHS);
   assert.equal(delegationMismatch(section.claude, section.codex), null);
 });
 
-test("行の比較の検出力: 同じ内容は一致し、共通の行の変更・重複、起動行の追記・位置の移動・重複・欠落は不一致になる（1.2）", () => {
-  const claudeLaunch = LAUNCH_LINE.claude;
-  const codexLaunch = LAUNCH_LINE.codex;
-  const base = ["- 共通の行 A", "- 共通の行 B"];
-  // 同じ内容（起動行の固定文と --from の値だけが違う）は一致する
-  assert.equal(delegationMismatch([...base, "- --from claude の例", claudeLaunch].join("\n"), [...base, "- --from codex の例", codexLaunch].join("\n")), null, "同じ内容");
-  // (a) 片方の共通の行を変える
-  assert.notEqual(delegationMismatch([...base, claudeLaunch].join("\n"), ["- 共通の行 A", "- 共通の行 B 変更", codexLaunch].join("\n")), null, "(a) 共通の行の変更");
-  // (b) 片方だけ共通の行を重複させる
-  assert.notEqual(delegationMismatch([...base, claudeLaunch].join("\n"), ["- 共通の行 A", "- 共通の行 A", "- 共通の行 B", codexLaunch].join("\n")), null, "(b) 共通の行の重複");
-  // (c) 起動行の固定文に片側だけ共通の指示を追記する。固定文と完全一致しないため数えられず、不一致になる
-  assert.notEqual(delegationMismatch([...base, `${claudeLaunch} 書き込みは 1 つずつ行う`].join("\n"), [...base, codexLaunch].join("\n")), null, "(c) 固定文の行への片側だけの追記");
-  // (c) 同じ指示を両方に別の行として書けば一致する
-  assert.equal(delegationMismatch([...base, "- 書き込みは 1 つずつ行う", claudeLaunch].join("\n"), [...base, "- 書き込みは 1 つずつ行う", codexLaunch].join("\n")), null, "(c) 両方に別の行として書けば一致");
-  // (d) 起動行を別の位置へ動かす
-  assert.notEqual(delegationMismatch([claudeLaunch, ...base].join("\n"), [...base, codexLaunch].join("\n")), null, "(d) 起動行の位置の移動");
-  // (e) 起動行の固定文が 2 行になる
-  assert.notEqual(delegationMismatch([...base, claudeLaunch, claudeLaunch].join("\n"), [...base, codexLaunch].join("\n")), null, "(e) 起動行の重複");
-  // (f) 起動行の固定文が無い
-  assert.notEqual(delegationMismatch([...base, claudeLaunch].join("\n"), base.join("\n")), null, "(f) 起動行の欠落");
-  // 起動行以外の行を片方だけ増やすと、行の内容の違いとして不一致になる
-  assert.notEqual(delegationMismatch([...base, claudeLaunch, "- Launch (Claude) 追加の行"].join("\n"), [...base, codexLaunch].join("\n")), null, "起動行の接頭辞付きの追加行");
+test("段落の比較の検出力: 正しい入力は一致し、追記・重複・移動・欠落・Codex 固有の段落の混入・共通の段落の変更はいずれも不一致になる（1.2・3.2）", () => {
+  const C = EXPECTED_CLAUDE_PARAGRAPHS;
+  const X = EXPECTED_CODEX_PARAGRAPHS;
+  const claudeOk = C.join("\n\n");
+  const codexOk = X.join("\n\n");
+  assert.equal(delegationMismatch(claudeOk, codexOk), null, "正しい入力");
+
+  const claudeMutants = {
+    "追記（箇条に 1 文足す）": [C[0], `${C[1]} 追加の指示。`, C[2], C[3], C[4]],
+    "重複（箇条を 2 回出す）": [C[0], C[1], C[1], C[2], C[3], C[4]],
+    "移動（共通の段落と箇条の順序を入れ替える）": [C[0], C[2], C[1], C[3], C[4]],
+    "欠落（段落を 1 つ消す）": [C[0], C[1], C[2], C[3]],
+    "Codex 固有の段落を混ぜる": [C[0], C[1], X[2], C[2], C[3], C[4]],
+    "共通の段落の文字の変更": [C[0], C[1], `${C[2]} 変更`, C[3], C[4]],
+  };
+  for (const [name, paragraphs] of Object.entries(claudeMutants)) {
+    assert.notEqual(delegationMismatch(paragraphs.join("\n\n"), codexOk), null, `claude の${name}`);
+  }
+
+  const codexMutants = {
+    "追記（箇条に 1 文足す）": [X[0], `${X[1]} 追加の指示。`, X[2], X[3], X[4], X[5]],
+    "重複（段落を 2 回出す）": [X[0], X[1], X[2], X[2], X[3], X[4], X[5]],
+    "移動（共通の段落と箇条の順序を入れ替える）": [X[0], X[3], X[1], X[2], X[4], X[5]],
+    "欠落（段落を 1 つ消す）": [X[0], X[1], X[2], X[3], X[4]],
+    "Claude 固有の箇条を混ぜる": [X[0], C[1], X[2], X[3], X[4], X[5]],
+  };
+  for (const [name, paragraphs] of Object.entries(codexMutants)) {
+    assert.notEqual(delegationMismatch(claudeOk, paragraphs.join("\n\n")), null, `codex の${name}`);
+  }
 });
 
 // 区画に書いてはならない趣旨の文。大文字小文字を区別せず、言い回しの違いも検出する
@@ -400,5 +421,149 @@ test("区画の節は新しい 3 つだけになり、旧い節の内容（承�
 test("区画の本文は特定の別の仕組みの名前と宣言ファイル名を含まない（6.5）", () => {
   for (const tool of ["claude", "codex"]) {
     assert.doesNotMatch(renderBody(tool), /brw|branch-release-workflow|release-workflow|宣言/i, tool);
+  }
+});
+
+// ---- 区画の目印と「編集しない」案内の撤去（slim-phase3 1.1。要件 2.1〜2.3・3.2） ----
+
+// 区画の目印の行（開始・終了）。行の頭で始まるものを検出する
+const SECTION_MARKER_LINE = /^<!-- cc-sdd-bootstrap:(?:begin|end)/m;
+// 撤去した「編集しない」案内の 2 文（ツールに依らず同じ文）
+const RETIRED_INTRO_SENTENCES = [
+  "This section is written by cc-sdd-bootstrap installs. Do not edit it directly.",
+  `Do not edit \`${DEPLOY_DIR}/\` directly either. Change it by running the install command again, and review the changes with git.`,
+];
+
+test("区画の本文は目印の行（開始・終了）を含まない（2.1）", () => {
+  for (const tool of ["claude", "codex"]) {
+    assert.doesNotMatch(renderBody(tool), SECTION_MARKER_LINE, tool);
+  }
+});
+
+test("区画の最初の節は「作業の前に steering を読む」の 1 文だけで、編集しない案内の 2 文を含まない（2.2）", () => {
+  const intro = catalog.agentSections.find((item) => item.id === "bootstrap-intro");
+  assert.ok(intro, "bootstrap-intro の節が無い");
+  for (const tool of ["claude", "codex"]) {
+    assert.equal(intro[tool], "Before starting work, read the project rules in `.kiro/steering/` (`product.md`, `tech.md`, `structure.md`, and any project documents).", tool);
+    for (const sentence of RETIRED_INTRO_SENTENCES) {
+      assert.equal(renderBody(tool).includes(sentence), false, `${tool}: ${sentence}`);
+    }
+  }
+});
+
+// 変更前の本文の SHA-256（slim-phase3 1.1 の着手時点）。この 2 つの節は 1 文字も変えない
+const BASELINE_SECTION_SHA256 = {
+  "kiro-skills": {
+    claude: "256ffffaa1b01782695ccd1626622a47620111b834570a3a5897fa277733c756",
+    codex: "30aa3117193cf631fbb5ca3a930ad494dabc6af4b4f8094bc56d6e2e56537800",
+  },
+  "subagent-delegation": {
+    codex: "131cc08ceb0508c556eb0f27c267ce2c3e138e7a3f34f130427f436b52eb6c40",
+  },
+};
+
+const sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
+
+test("kiro-skills・subagent-delegation の節の本文は従来と同一である（2.3）", () => {
+  for (const [id, expected] of Object.entries(BASELINE_SECTION_SHA256)) {
+    const section = catalog.agentSections.find((item) => item.id === id);
+    assert.ok(section, `${id} の節が無い`);
+    for (const tool of ["claude", "codex"]) {
+      if (!expected[tool]) continue;
+      assert.equal(sha256(section[tool]), expected[tool], `${id} ${tool}`);
+    }
+  }
+});
+
+// 変更前の Claude 用の区画の節（3.2 の着手時点）。bootstrap-intro・kiro-skills は全文が、subagent-delegation は変えない段落ごとに固定する
+const BASELINE_CLAUDE_SECTION_SHA256 = {
+  "bootstrap-intro": "a068e2a2a5840d908684579243c87bd0675c5afe461bb4c66b8e6f2b0765b641",
+  "kiro-skills": "256ffffaa1b01782695ccd1626622a47620111b834570a3a5897fa277733c756",
+};
+// subagent-delegation の Claude 用のうち、起動の箇条と「別の提供元を先に」の段落を除いた段落（1・4 の 3 段落）の変更前の指紋
+const BASELINE_CLAUDE_UNCHANGED_PARAGRAPHS_SHA256 = [
+  "dc701abfdaf00c18a873eebe19526d624887567dcde7935df4fdf75c2f351939", // Subagents exist to save orchestrator tokens...
+  "b49e132c8047896c5df1fb585f314fee14c0e533146baaf9074ced7c32296d5f", // Put instruction files...
+  "f06e3a75f7dd916fa590a3768ff62fddbf7d3e8302db41e3f414150743ce5c2d", // Run write-capable subagents one at a time.
+  "c45638c369d2baf8fa58aeb9ee937f8d1c70ed4d5e3ab89ed181b367f0d3a57e", // Subagents do not reliably read CLAUDE.md...
+];
+// Codex 用の区画の節（3 つ）の変更前の全文の指紋。Codex 用は 1 文字も変えない（3.2）
+const BASELINE_CODEX_SECTION_SHA256 = {
+  "bootstrap-intro": "a068e2a2a5840d908684579243c87bd0675c5afe461bb4c66b8e6f2b0765b641",
+  "kiro-skills": "30aa3117193cf631fbb5ca3a930ad494dabc6af4b4f8094bc56d6e2e56537800",
+  "subagent-delegation": "131cc08ceb0508c556eb0f27c267ce2c3e138e7a3f34f130427f436b52eb6c40",
+};
+
+test("Claude 用の変えない節は変更前と同一である（3.2）", () => {
+  for (const [id, expected] of Object.entries(BASELINE_CLAUDE_SECTION_SHA256)) {
+    const section = catalog.agentSections.find((item) => item.id === id);
+    assert.ok(section, `${id} の節が無い`);
+    assert.equal(sha256(section.claude), expected, `claude ${id}`);
+  }
+});
+
+test("Claude 用の subagent-delegation の変えない段落は変更前と同一である（3.2）", () => {
+  const section = catalog.agentSections.find((item) => item.id === "subagent-delegation");
+  const unchanged = section.claude.split("\n\n").filter((paragraph) =>
+    !paragraph.includes("(Claude)") && !paragraph.startsWith("Investigation, review, and debugging"));
+  assert.deepEqual(unchanged.map(sha256), BASELINE_CLAUDE_UNCHANGED_PARAGRAPHS_SHA256);
+});
+
+test("Codex 用の区画の 3 つの節は、変更前と全文が同一である（3.2）", () => {
+  for (const [id, expected] of Object.entries(BASELINE_CODEX_SECTION_SHA256)) {
+    const section = catalog.agentSections.find((item) => item.id === id);
+    assert.ok(section, `${id} の節が無い`);
+    assert.equal(sha256(section.codex), expected, `codex ${id}`);
+  }
+});
+
+test("Claude 用の起動の案内は 2 つの箇条になり、実装は委任しない（3.2）", () => {
+  const section = catalog.agentSections.find((item) => item.id === "subagent-delegation");
+  const lines = section.claude.split("\n");
+  const implementation = lines.find((line) => line.startsWith("- Implementation (Claude)"));
+  const investigation = lines.find((line) => line.startsWith("- Investigation, review, and debugging (Claude)"));
+  assert.ok(implementation, "実装の箇条が無い");
+  assert.ok(investigation, "調査・レビュー・デバッグの箇条が無い");
+  assert.ok(implementation.includes("`subagent_type` `cc-sdd-implement-haiku`"));
+  assert.ok(implementation.includes("Do not delegate implementation"));
+  assert.equal(lines.indexOf(implementation) + 1, lines.indexOf(investigation), "2 つの箇条は続けて 1 改行で並ぶ");
+});
+
+test("Claude 用の調査・レビュー・デバッグの箇条は、先に委任を実行し、終了コードが 0 以外のときだけ 3 つの静的な定義を使い、フックが拒否すると述べる（3.2）", () => {
+  const section = catalog.agentSections.find((item) => item.id === "subagent-delegation");
+  const investigation = section.claude.split("\n").find((line) => line.startsWith("- Investigation, review, and debugging (Claude)"));
+  const order = ["delegate.mjs --from claude --role <investigate|review|debug> --instructions <file>", "non-zero", "cc-sdd-investigate-haiku", "cc-sdd-review-sonnet", "cc-sdd-debug-sonnet", "hook rejects"];
+  let last = -1;
+  for (const part of order) {
+    const index = investigation.indexOf(part);
+    assert.ok(index > last, `順序または語が欠ける: ${part}`);
+    last = index;
+  }
+  assert.ok(investigation.includes("Agent tool"));
+});
+
+test("Claude 用に「別の提供元を先に」の独立した段落は無い（3.2）", () => {
+  const section = catalog.agentSections.find((item) => item.id === "subagent-delegation");
+  assert.equal(section.claude.includes("Investigation, review, and debugging: use the other provider first"), false);
+  assert.ok(section.codex.includes("Investigation, review, and debugging: use the other provider first"));
+});
+
+test("Claude 用の区画の配置物（計画に載る文章）が新しい起動の箇条を含み、旧い起動行を含まない（3.2）", () => {
+  const body = renderBody("claude");
+  assert.ok(body.includes("- Implementation (Claude): use the Agent tool with `subagent_type` `cc-sdd-implement-haiku`"));
+  assert.ok(body.includes("- Investigation, review, and debugging (Claude): first run `node .agent-hooks/cc-sdd-bootstrap/delegate.mjs --from claude"));
+  assert.equal(body.includes("- Launch (Claude):"), false);
+});
+
+test("関門の登録は Claude の PreToolUse（Agent|Task|SendMessage）と PostToolUse（Agent|Task）だけで、配置と配る範囲に 2 ファイルが入る（3.1）", () => {
+  const gate = catalog.hooks.filter((hook) => hook.script === "delegate-gate.mjs");
+  assert.deepEqual(gate, [
+    { tools: ["claude"], event: "PreToolUse", matcher: "Agent|Task|SendMessage", script: "delegate-gate.mjs", args: ["pre-tool-use", "--tool", "claude"], timeout: 10 },
+    { tools: ["claude"], event: "PostToolUse", matcher: "Agent|Task", script: "delegate-gate.mjs", args: ["post-tool-use", "--tool", "claude"], timeout: 10 },
+  ]);
+  for (const name of ["delegate-gate.mjs", "delegate-gate-rules.mjs"]) {
+    const file = `${DEPLOY_DIR}/${name}`;
+    assert.ok(catalog.files.some((item) => item.path === file), file);
+    assert.ok(pkg.files.includes(file), file);
   }
 });

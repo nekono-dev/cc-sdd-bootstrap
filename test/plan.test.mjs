@@ -148,11 +148,11 @@ test("両ツールの運用区画を配置し、同じ内容なら再配置し�
   const sections = first.changes.filter((change) => change.kind === "write" && sectionPaths.includes(change.path));
   assert.equal(sections.length, 2);
   for (const section of sections) {
-    assert.match(section.content, /^<!-- cc-sdd-bootstrap:begin.* -->\n/);
-    assert.match(section.content, /<!-- cc-sdd-bootstrap:end -->\n$/);
-    assert.match(section.content, /This section is written by cc-sdd-bootstrap installs/);
-    assert.equal((section.content.match(/<!-- cc-sdd-bootstrap:begin/g) ?? []).length, 1);
-    assert.equal((section.content.match(/<!-- cc-sdd-bootstrap:end/g) ?? []).length, 1);
+    // 目印の行と「編集しない」案内を含まず、本文だけを空行でつないで末尾の改行 1 つで終わる（2.1・2.2・3.2）
+    assert.doesNotMatch(section.content, /<!-- cc-sdd-bootstrap:(?:begin|end)/);
+    assert.doesNotMatch(section.content, /This section is written by cc-sdd-bootstrap installs/);
+    assert.match(section.content, /^Before starting work, read the project rules in/);
+    assert.match(section.content, /[^\n]\n$/);
   }
   const current = { ...empty(), config: first.changes.find((c) => c.path === ".cc-sdd-bootstrap.json").content };
   current.deployDirFiles = { ...current.sourceFiles };
@@ -168,45 +168,22 @@ test("両ツールの運用区画を配置し、同じ内容なら再配置し�
   assert.deepEqual(run("update", current).changes, []);
 });
 
+test("計画される運用区画は、区画の節を空行でつないだ本文に末尾の改行 1 つを足したものと一致する（2.1・3.2）", () => {
+  const result = run("init", empty());
+  assert.equal(result.ok, true);
+  for (const tool of ["claude", "codex"]) {
+    const write = result.changes.find((change) => change.path === `.agent-hooks/cc-sdd-bootstrap/agent-section-${tool}.md`);
+    assert.ok(write, `${tool} の区画の書き込みが計画に無い`);
+    const body = catalog.agentSections.map((section) => section[tool]).filter(Boolean).join("\n\n");
+    assert.equal(write.content, `${body}\n`, tool);
+  }
+});
+
 test("配置先のカタログファイルが同じ内容なら書き込みに載せない", () => {
   const sourceFiles = Object.fromEntries(catalog.files.map(({ path }) => [path, Buffer.from(`内容:${path}`)]));
   const result = run("init", { ...empty(), sourceFiles, deployDirFiles: { [catalog.files[0].path]: sourceFiles[catalog.files[0].path] } });
   assert.equal(result.ok, true);
   assert.ok(!result.changes.some((change) => change.kind === "write" && change.path === catalog.files[0].path));
-});
-
-test("uninstall はフック登録と運用区画だけを外し、設定や配置物を求めない", () => {
-  const begin = "<!-- cc-sdd-bootstrap:begin（この区画は cc-sdd の導入のたびに書き足される。編集しない） -->";
-  const end = "<!-- cc-sdd-bootstrap:end -->";
-  const claude = `標準文書\n\n${begin}\n運用案内\n${end}\n`;
-  const codex = `標準文書\n\n${begin}\n運用案内\n${end}\n`;
-  const result = run("uninstall", {
-    claudeSettings: JSON.stringify({ other: true, hooks: { Stop: [{ hooks: [{ command: "node /repo/.agent-hooks/cc-sdd-bootstrap/hook.mjs" }] }] } }),
-    codexHooks: JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ command: "node /repo/.agent-hooks/cc-sdd-bootstrap/hook.mjs" }] }] } }),
-    agentDocs: { claude, codex },
-  });
-  assert.equal(result.ok, true);
-  assert.deepEqual(result.changes.map(({ path, kind }) => [path, kind]), [
-    [".claude/settings.json", "write"], [".codex/hooks.json", "delete"], ["CLAUDE.md", "write"], ["AGENTS.md", "write"],
-  ]);
-  assert.deepEqual(result.removed, [".claude/settings.json", ".codex/hooks.json", "CLAUDE.md", "AGENTS.md"]);
-  assert.ok(result.changes.find((c) => c.path === "CLAUDE.md").content.includes("標準文書"));
-  assert.ok(!result.changes.some((c) => c.path.includes(".cc-sdd-bootstrap.json") || c.path.includes(".gitignore") || c.path.includes(".agent-hooks/")));
-});
-
-test("uninstall は区画の無い文書を変更しない", () => {
-  const result = run("uninstall", { ...empty(), config: "壊れているが読まない", agentDocs: { claude: "文書", codex: null } });
-  assert.equal(result.ok, true);
-  assert.deepEqual(result.changes, []);
-  assert.deepEqual(result.removed, []);
-});
-
-test("uninstall は壊れた区画と読めない設定をすべて集めて変更を返さない", () => {
-  const begin = "<!-- cc-sdd-bootstrap:begin（この区画は cc-sdd の導入のたびに書き足される。編集しない） -->";
-  const result = run("uninstall", { ...empty(), claudeSettings: "{", codexHooks: "[]", agentDocs: { claude: `${begin}\n壊れた`, codex: "<!-- cc-sdd-bootstrap:end -->\n" } });
-  assert.equal(result.ok, false);
-  assert.equal(result.aborts.length, 4);
-  assert.deepEqual(result.aborts.map((a) => a.file), [".claude/settings.json", ".codex/hooks.json", "CLAUDE.md", "AGENTS.md"]);
 });
 
 test("init は agent 文書を変更せず、存在案内と Codex・既定値の案内を付ける", () => {
@@ -288,9 +265,11 @@ test("古いキーの無い設定では OBSOLETE_CONFIG_KEYS の案内を出さ�
   assert.equal(obsoleteNotice(result), undefined);
 });
 
-test("init と uninstall は OBSOLETE_CONFIG_KEYS の案内を出さない", () => {
+test("init は OBSOLETE_CONFIG_KEYS の案内を出さない", () => {
   assert.equal(obsoleteNotice(realRun("init", null)), undefined);
-  const removed = computePlan({ operation: "uninstall", snapshot: { ...empty(), config: '{"format":1,"workflow":1,"subagents":1}' }, catalog, fields: realFields });
-  assert.equal(obsoleteNotice(removed), undefined);
+});
+
+test("uninstall は計画が受け付けず、TypeError で拒否する", () => {
+  assert.throws(() => run("uninstall", empty()), (error) => error instanceof TypeError && error.message === "未対応の操作です: uninstall");
 });
 

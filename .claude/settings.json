@@ -69,6 +69,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "Agent|Task|SendMessage",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.agent-hooks/cc-sdd-bootstrap/delegate-gate.mjs\" pre-tool-use --tool claude",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -77,6 +87,16 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.agent-hooks/cc-sdd-bootstrap/kiro-gate.mjs\" post-tool-use --tool claude",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.agent-hooks/cc-sdd-bootstrap/delegate-gate.mjs\" post-tool-use --tool claude",
             "timeout": 10
           }
         ]

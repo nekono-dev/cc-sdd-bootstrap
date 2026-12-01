@@ -1,5 +1,5 @@
 // 導入の記録（install-record.json）と、セッション開始の入口（freshness.mjs）を、導入コマンドの実行を通して確かめる統合の試験（3.1）。
-// 失敗（記録の書き込み不可）・冪等（再実行で変更なし）・記録なしの案内・取り外し（記録を残す）・全て一致の無出力を、一時の導入先で確かめる。
+// 失敗（記録の書き込み不可）・冪等（再実行で変更なし）・記録なしの案内・全て一致の無出力を、一時の導入先で確かめる。
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -104,31 +104,6 @@ test("記録の無い導入先では、入口が記録なしと更新コマン�
   assert.equal(output.hookSpecificOutput.hookEventName, "SessionStart");
   assert.ok(!("decision" in output), "入力を止める decision が含まれています");
   assert.ok(!result.stdout.includes('"decision"'));
-});
-
-test("uninstall は記録を残し、フックの登録だけを外す", async (t) => {
-  const repo = temporaryRepo(t);
-  assert.equal((await runOperation(repo, ["init"])).status, 0);
-  assert.ok(fs.existsSync(recordFile(repo)));
-  assert.match(readText(path.join(repo.root, CLAUDE_SETTINGS_PATH)), /freshness\.mjs/, "導入直後は登録があるはず");
-  assert.match(readText(path.join(repo.root, CODEX_HOOKS_PATH)), /freshness\.mjs/, "導入直後は登録があるはず");
-
-  // 利用者の設定を足して、取り外しの後も設定ファイルが残る状態にする（空になったファイルは消えるため）
-  const claude = JSON.parse(readText(path.join(repo.root, CLAUDE_SETTINGS_PATH)));
-  claude.userSetting = "保持する値";
-  fs.writeFileSync(path.join(repo.root, CLAUDE_SETTINGS_PATH), `${JSON.stringify(claude, null, 2)}\n`);
-  const codex = JSON.parse(readText(path.join(repo.root, CODEX_HOOKS_PATH)));
-  codex.userSetting = "保持する値";
-  fs.writeFileSync(path.join(repo.root, CODEX_HOOKS_PATH), `${JSON.stringify(codex, null, 2)}\n`);
-
-  const removed = await runOperation(repo, ["uninstall"]);
-  assert.equal(removed.status, 0, removed.stderr);
-  assert.ok(fs.existsSync(recordFile(repo)), "uninstall で記録が消えました");
-  for (const file of [CLAUDE_SETTINGS_PATH, CODEX_HOOKS_PATH]) {
-    const text = readText(path.join(repo.root, file));
-    assert.ok(!text.includes("freshness.mjs"), `${file} に登録が残っています`);
-    assert.equal(JSON.parse(text).userSetting, "保持する値", `${file} の利用者の設定が消えました`);
-  }
 });
 
 test("全て一致の導入先では、入口は何も出さず終了コード 0 で通す（記録の source.commit は null）", async (t) => {

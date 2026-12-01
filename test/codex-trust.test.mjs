@@ -149,23 +149,7 @@ test("write: ハッシュを古い値にした記録は updated として更新�
   assert.equal(fs.readFileSync(configPath, "utf8"), original);
 });
 
-test("remove: 取り除くと removed（8 件）、もう一度は skipped（取り除く記録がありません）", () => {
-  const repo = makeRepo();
-  const { home, configPath } = makeHome();
-  applyCodexTrust({ repoRoot: repo, mode: "write", env: NO_ENV, home });
-
-  const removed = applyCodexTrust({ repoRoot: repo, mode: "remove", env: NO_ENV, home });
-  assert.equal(removed.status, "removed");
-  assert.equal(removed.counts.removed, 8);
-  assert.equal(countTrusted(fs.readFileSync(configPath, "utf8")), 0);
-
-  const again = applyCodexTrust({ repoRoot: repo, mode: "remove", env: NO_ENV, home });
-  assert.equal(again.status, "skipped");
-  assert.equal(again.reason, "取り除く記録がありません");
-  assert.equal(again.configPath, configPath);
-});
-
-test("codex.trustHooks が false のとき write・remove とも disabled で、設定ファイルは変わらない", () => {
+test("codex.trustHooks が false のとき write は disabled で、設定ファイルは変わらない", () => {
   const repo = makeRepo({ format: 1, codex: { trustHooks: false } });
   const { home, configPath } = makeHome();
 
@@ -173,9 +157,6 @@ test("codex.trustHooks が false のとき write・remove とも disabled で、
   assert.equal(w.status, "disabled");
   assert.equal(fs.existsSync(configPath), false, "設定ファイルを作らない");
 
-  const r = applyCodexTrust({ repoRoot: repo, mode: "remove", env: NO_ENV, home });
-  assert.equal(r.status, "disabled");
-  assert.equal(fs.existsSync(configPath), false);
 
   // 既存の設定ファイルがあっても触らない
   const existing = "model = \"x\"\n";
@@ -204,15 +185,6 @@ test("設定ファイルが無くディレクトリがあるときは、空の�
   assert.equal(result.status, "written");
   assert.equal(result.counts.added, 8);
   assert.equal(countTrusted(fs.readFileSync(configPath, "utf8")), 8);
-});
-
-test("remove: 設定ファイルが無いときは skipped（取り除く記録がありません）", () => {
-  const repo = makeRepo();
-  const { home, configPath } = makeHome();
-  const result = applyCodexTrust({ repoRoot: repo, mode: "remove", env: NO_ENV, home });
-  assert.equal(result.status, "skipped");
-  assert.equal(result.reason, "取り除く記録がありません");
-  assert.equal(fs.existsSync(configPath), false);
 });
 
 test("CODEX_HOME があれば home より優先し、home 側には何も作らない", () => {
@@ -604,46 +576,15 @@ test("write: 本体に hooks.json が無い worktree は skipped になり、not
   assert.ok(!fs.existsSync(configPath), "設定ファイルは作られない");
 });
 
-test("remove: worktree からは skipped（理由に worktree を含む）で、設定ファイルは変わらない", () => {
-  const main = makeGitMain();
-  const wt = addWorktree(main);
+test("mode \"remove\" は受け付けず failed（未対応の操作です）を返し、設定ファイルは変わらない", () => {
+  const repo = makeRepo();
   const { home, configPath } = makeHome();
-  assert.equal(applyCodexTrust({ repoRoot: main, mode: "write", env: NO_ENV, home }).status, "written");
+  applyCodexTrust({ repoRoot: repo, mode: "write", env: NO_ENV, home });
   const before = fs.readFileSync(configPath, "utf8");
-
-  const result = applyCodexTrust({ repoRoot: wt, mode: "remove", env: NO_ENV, home });
-  assert.equal(result.status, "skipped");
-  assert.ok(result.reason.includes("worktree"), `理由に worktree を含む: ${result.reason}`);
-  assert.equal(result.configPath, null);
-  assert.equal(result.counts, null);
-  assert.equal(fs.readFileSync(configPath, "utf8"), before, "設定ファイルの本文は変わらない");
-});
-
-test("remove: worktree からで設定ファイルが無いときは skipped のままで、ファイルを作らない", () => {
-  const main = makeGitMain();
-  const wt = addWorktree(main);
-  const { home, configPath } = makeHome();
-
-  const result = applyCodexTrust({ repoRoot: wt, mode: "remove", env: NO_ENV, home });
-  assert.equal(result.status, "skipped");
-  assert.ok(result.reason.includes("worktree"));
-  assert.ok(!fs.existsSync(configPath), "設定ファイルは作られない");
-});
-
-test("remove: 本体の checkout から取り除くと removed（8 件）になり、write → remove → write が成り立つ", () => {
-  const main = makeGitMain();
-  const { home, configPath } = makeHome();
-
-  assert.equal(applyCodexTrust({ repoRoot: main, mode: "write", env: NO_ENV, home }).status, "written");
-  const removed = applyCodexTrust({ repoRoot: main, mode: "remove", env: NO_ENV, home });
-  assert.equal(removed.status, "removed");
-  assert.equal(removed.counts.removed, 8);
-  assert.equal(countTrusted(fs.readFileSync(configPath, "utf8")), 0);
-
-  const again = applyCodexTrust({ repoRoot: main, mode: "write", env: NO_ENV, home });
-  assert.equal(again.status, "written");
-  assert.equal(again.counts.added, 8);
-  assert.equal(countTrusted(fs.readFileSync(configPath, "utf8")), 8);
+  const result = applyCodexTrust({ repoRoot: repo, mode: "remove", env: NO_ENV, home });
+  assert.equal(result.status, "failed");
+  assert.equal(result.reason, "未対応の操作です: remove");
+  assert.equal(fs.readFileSync(configPath, "utf8"), before);
 });
 
 test("git のリポジトリではないディレクトリでは実体の道筋で書き、notes は空", () => {
