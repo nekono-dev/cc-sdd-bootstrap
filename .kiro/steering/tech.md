@@ -36,7 +36,6 @@
 npm test                                      # node --test "test/**/*.test.mjs"
 node bin/cc-sdd-bootstrap.mjs init            # このリポジトリへの適用
 node bin/cc-sdd-bootstrap.mjs update          # 適用内容の確認・更新
-node bin/cc-sdd-bootstrap.mjs uninstall       # 適用内容の取り除き
 ```
 
 設定ファイル（`.cc-sdd-bootstrap.json`）の版と言語で、起動前（環境の準備スクリプトから `node .agent-hooks/cc-sdd-bootstrap/install-cc-sdd.mjs`）か、セッション開始・最初の入力のフックで導入物を揃える。導入物が揃っていれば入れ直しを省く。設定の項目は小さく保ち、定義は `config-schema.mjs` の 1 か所に置く: `ccSdd.version`・`ccSdd.lang`、`codex.trustHooks`（Codex のフックの承認の記録と子の承認確認の省略）。`ccSdd.keepTemplates`・`workflow`・`subagents` は廃止し（2026-11-29、slim-phase2）、設定ファイルに残っていても読まず、更新コマンドが残っていることを案内する。
@@ -53,14 +52,13 @@ node bin/cc-sdd-bootstrap.mjs uninstall       # 適用内容の取り除き
 
 - **配布は `npx github:nekono-dev/cc-sdd-bootstrap`**: 公開リポジトリなので認証が要らない。GitHub Packages（認証が要る）は使わない。
 - **cc-sdd の導入物はリポジトリに含めない**: 利用先でも `.gitignore` の対象にする。セッション開始時に設定ファイルの版と言語で導入物を揃え、揃っていれば入れ直しを省く。
-- **CLAUDE.md・AGENTS.md は cc-sdd の標準の文書＋運用の区画として作り直す**（2026-11-23、利用者の指示。2026-11-18 の「管理区画だけを書き換え、標準の文書は `.kiro/settings/cc-sdd-guide.md` へ出して `@` で取り込む」判断を置き換える）: cc-sdd の導入で CLAUDE.md（Claude Code 向け）・AGENTS.md（Codex 向け）を標準の文書として書き出し、その後に cc-sdd-bootstrap の運用の区画（目印の行で囲んだ案内）を末尾へ書き足す。導入物なのでコミットしない。プロジェクト独自の決まりは `.kiro/steering/` に置く（実機検証で確認。2026-11-23）。
+- **CLAUDE.md・AGENTS.md は cc-sdd の標準の文書＋運用の区画として作り直す**（2026-11-23、利用者の指示。2026-11-18 の「管理区画だけを書き換え、標準の文書は `.kiro/settings/cc-sdd-guide.md` へ出して `@` で取り込む」判断を置き換える）: cc-sdd の導入で CLAUDE.md（Claude Code 向け）・AGENTS.md（Codex 向け）を標準の文書として書き出し、その後に cc-sdd-bootstrap の運用の区画（目印のない案内。文書の末尾に書き足す）を末尾へ書き足す。区画が古い・無いときは cc-sdd を入れ直して作り直す。導入物なのでコミットしない。プロジェクト独自の決まりは `.kiro/steering/` に置く（実機検証で確認。2026-11-23）。
 - **フックは Claude Code と Codex の両方へ同じスクリプトを登録する**（2026-11-24）: 同じ配置物を `--tool claude|codex` の引数で呼び分ける。登録先は `.claude/settings.json`（`$CLAUDE_PROJECT_DIR` で道筋を作る）と `.codex/hooks.json`（`git rev-parse --show-toplevel` で道筋を作る。worktree の中でもその worktree の配置物が動く）。導入コマンドは印（`/.agent-hooks/cc-sdd-bootstrap/` を含むコマンド）のある項目だけを書き換え、利用者の他のフックは保つ。
 - **フックの止め方の向き**: 導入の失敗・未完了は次の入力を止める（session-install）。手順書の先読みの強制は、判定できない入力・状態の読み書きの失敗・手順書が無いときは通す（kiro-gate）。未読のままの終了は 1 回だけ止める。
 - **鮮度の検知は案内だけで、止めない・自動更新しない**（2026-11-26）: 判定できない（記録が無い・通信できない）ときは通す。記録（`.agent-hooks/cc-sdd-bootstrap/install-record.json`）は導入・更新が書き、配布元のコミットは `npx` の取得物の隣のロックファイル（依存の版を固定した一覧）から取り出す。
-- **uninstall はフックの登録と運用の区画だけを外す**: 配置物や設定ファイルは消さない（利用者が git で確かめて消す）。
 - **このリポジトリ自身にも適用する**: 導入コマンドができたら、このリポジトリにも同じ方法で導入し、作るものを自分で使って確かめる。
 
 ---
 _依存の一覧ではなく、決まりと判断を書く_
 
-_updated_at: 2026-11-29（作業ブランチの関門・子のモデルの拒否・動的な定義の生成の撤去と、静的な定義・固定の入口を反映）_
+_updated_at: 2026-12-01（uninstall の撤去・区画の目印の廃止を反映）_

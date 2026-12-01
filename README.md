@@ -1,6 +1,6 @@
 # cc-sdd-bootstrap
 
-[cc-sdd](https://github.com/gotalab/cc-sdd)（Kiro 方式の仕様駆動開発を Claude Code のスキルとして提供するツール）の運用一式を、Git リポジトリへ導入・更新・削除するコマンドです。
+[cc-sdd](https://github.com/gotalab/cc-sdd)（Kiro 方式の仕様駆動開発を Claude Code のスキルとして提供するツール）の運用一式を、Git リポジトリへ導入・更新するコマンドです。
 
 ## 必要なもの
 
@@ -14,12 +14,10 @@
 ```sh
 npx github:nekono-dev/cc-sdd-bootstrap init
 npx github:nekono-dev/cc-sdd-bootstrap update
-npx github:nekono-dev/cc-sdd-bootstrap uninstall
 ```
 
 - `init`: cc-sdd の運用一式を導入します。
 - `update`: 設定を保ち、同梱ファイルやフック登録を更新します。
-- `uninstall`: このコマンドが管理するものを取り除きます。
 
 入手するコマンドの版を固定するには、`#<タグ>` を `github:nekono-dev/cc-sdd-bootstrap` の末尾に空白なしで付けます。たとえば `npx github:nekono-dev/cc-sdd-bootstrap#v1.2.3 init` のようにします。
 
@@ -34,9 +32,9 @@ npx github:nekono-dev/cc-sdd-bootstrap uninstall
 --help                  使い方を表示する
 ```
 
-設定オプション（`--cc-sdd-version`、`--lang`、`--codex`、`--model`、`--keep-templates`）は `init` と `update` でだけ使えます。`--force` と `--help` は3つの操作で使えます。
+設定オプション（`--cc-sdd-version`、`--lang`、`--codex`、`--model`、`--keep-templates`）は `init` と `update` でだけ使えます。`--force` と `--help` は2つの操作で使えます。
 
-設定は `.cc-sdd-bootstrap.json` に保存されます。初めて `init` を端末から実行するときは、引数で指定していない設定項目を尋ねます。入力と出力が端末につながっていない場合は、未指定の項目を既定値で補います。`update` は既存の設定に引数で指定した値を重ねて使い、質問はしません。`uninstall` も質問しません。
+設定は `.cc-sdd-bootstrap.json` に保存されます。初めて `init` を端末から実行するときは、引数で指定していない設定項目を尋ねます。入力と出力が端末につながっていない場合は、未指定の項目を既定値で補います。`update` は既存の設定に引数で指定した値を重ねて使い、質問はしません。
 
 保存した cc-sdd の版と言語は、セッション開始のたびに cc-sdd の導入物を揃えるときに使われます。導入物がすでに揃っていれば入れ直しを省きます。Codex の利用設定と役割ごとのモデルは現時点では保存だけで、後続の機能で反映する予定です。
 
@@ -77,9 +75,9 @@ npx -y github:nekono-dev/cc-sdd-bootstrap update
 
 ## ファイルの変更と削除
 
-共通ファイルが配置後に書き換えられていると、`update` と `uninstall` は何も変更せず中止します。内容を確認したうえで `--force` を付けると、共通ファイルを上書きまたは削除できます。`init` と `update` は、プロジェクト固有の配置ファイルが既にあれば保持します。`uninstall` は、配置したときから変わっていないプロジェクト固有ファイルを削除し、変更されていれば残します。管理区画の外にある利用者の記述やフック設定も保持します。
+共通ファイルが配置後に書き換えられていると、`update` は何も変更せず中止します。内容を確認したうえで `--force` を付けると、共通ファイルを上書きできます。`init` と `update` は、プロジェクト固有の配置ファイルが既にあれば保持します。フック設定では、利用者が登録した他のフックを保持します。
 
-`uninstall` はこのコマンドが配置したファイルと登録・管理区画を取り除きます。設定ファイルが壊れていても、その値を使わず警告を表示して取り除きを続けます。cc-sdd 自体が導入した出力（`.claude/skills/kiro-*/` など）と `.kiro/` の内容は削除しません。
+古い形の区画（目印の行で囲んだ区画）を持つ導入先では、`update` の後の最初の入力で cc-sdd が入れ直され、通信が必要なため少し時間がかかります。CLAUDE.md・AGENTS.md は標準の文書ごと作り直されるので、区画の後ろに書き足した行は残りません。CLAUDE.md・AGENTS.md はコミットしない生成物で、独自の決まりは `.kiro/steering/` に書いてください。
 
 `.claude/settings.json` は書き込み時に空白2つの字下げで整形されます。同じリポジトリでコマンドを同時に実行することはサポートしていません。
 
