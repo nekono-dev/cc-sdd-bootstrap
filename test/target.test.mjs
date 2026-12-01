@@ -34,23 +34,6 @@ test("導入では計画に必要な項目と型に合う生成物を読む", (t
   assert.deepEqual(result.agentDocs, { claude: null, codex: null });
 });
 
-test("取り外しでは設定や配置先に触れず、設定が壊れていても成功する", (t) => {
-  const root = temporary(t);
-  const packageRoot = temporary(t);
-  fs.writeFileSync(path.join(root, CONFIG_PATH), "{");
-  fs.mkdirSync(path.join(root, DEPLOY_DIR), { recursive: true });
-  fs.writeFileSync(path.join(root, DEPLOY_DIR, "broken"), "");
-  fs.mkdirSync(path.join(root, ".claude"), { recursive: true });
-  fs.writeFileSync(path.join(root, ".claude/settings.json"), "Claude");
-  fs.writeFileSync(path.join(root, "AGENTS.md"), "案内");
-  const result = readSnapshot(root, packageRoot, catalog, "uninstall");
-  assert.equal(result.config, null);
-  assert.deepEqual(result.deployDirFiles, {});
-  assert.deepEqual(result.sourceFiles, {});
-  assert.equal(result.claudeSettings, "Claude");
-  assert.deepEqual(result.agentDocs, { claude: null, codex: "案内" });
-});
-
 test("すべての対象道筋を読む前にシンボリックリンクを拒み対象と理由を返す", (t) => {
   const root = temporary(t);
   fs.mkdirSync(path.join(root, ".claude"), { recursive: true });
@@ -58,7 +41,7 @@ test("すべての対象道筋を読む前にシンボリックリンクを拒�
   assert.deepEqual(checkPathSafety(root, ".claude/settings.json"), {
     ok: false, reason: "SYMLINK", at: ".claude/settings.json",
   });
-  assert.deepEqual(readSnapshot(root, temporary(t), catalog, "uninstall"), {
+  assert.deepEqual(readSnapshot(root, temporary(t), catalog), {
     ok: false, reason: "SYMLINK", at: ".claude/settings.json",
   });
   assert.deepEqual(checkPathSafety(root, "../outside"), { ok: false, reason: "OUTSIDE", at: "../outside" });
@@ -293,7 +276,7 @@ test("実際に書き込み権限を外したディレクトリで失敗を返�
   assert.equal(fs.existsSync(path.join(root, "last")), false);
 });
 
-test("導入と取り外しの適用順に両フックと文書を含める", (t) => {
+test("導入の適用順に両フックと文書を含める", (t) => {
   const root = temporary(t);
   const deploy = { kind: "delete", path: `${DEPLOY_DIR}/old` };
   const deployWrite = { kind: "write", path: `${DEPLOY_DIR}/new`, content: "配置" };
@@ -313,18 +296,6 @@ test("導入と取り外しの適用順に両フックと文書を含める", (t
     ".cc-sdd-bootstrap.json", `${DEPLOY_DIR}/old`, `${DEPLOY_DIR}/new`,
     ".claude/agents/cc-sdd-old.md", ".claude/agents/cc-sdd-new.md",
     ".claude/settings.json", ".codex/hooks.json", ".gitignore",
-  ]);
-
-  const uninstall = [
-    { kind: "write", path: "AGENTS.md", content: "agents" },
-    { kind: "write", path: ".codex/hooks.json", content: "codex" },
-    { kind: "write", path: "CLAUDE.md", content: "claude doc" },
-    { kind: "write", path: ".claude/settings.json", content: "claude hooks" },
-  ];
-  const removed = applyPlan(root, uninstall);
-  assert.equal(removed.ok, true);
-  assert.deepEqual(removed.done.map(({ path }) => path), [
-    ".claude/settings.json", ".codex/hooks.json", "CLAUDE.md", "AGENTS.md",
   ]);
 });
 

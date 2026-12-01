@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import { parseArgs, buildUsage, runCli, formatSuccess, formatAbort, formatApplyFailure } from "../lib/cli.mjs";
 import { configFields } from "../lib/config-schema.mjs";
 import { catalog } from "../lib/catalog.mjs";
@@ -38,8 +37,9 @@ function io(cwd, iso, extra = {}) {
 const TRUST_NOTE = "信頼の承認が必要です";
 const TRUST_WRITTEN = "Codex のフックの承認の記録を書きました";
 
-test("受け付ける操作は init・update・uninstall と help だけ", () => {
-  for (const operation of ["init", "update", "uninstall"]) assert.deepEqual(parseArgs([operation]), { kind: "run", operation });
+test("受け付ける操作は init・update と help だけ", () => {
+  for (const operation of ["init", "update"]) assert.deepEqual(parseArgs([operation]), { kind: "run", operation });
+  assert.deepEqual(parseArgs(["uninstall"]), { kind: "usage-error", message: "未知の操作です: uninstall" });
   for (const args of [["--help"], ["-h"], ["help"]]) assert.deepEqual(parseArgs(args), { kind: "help" });
   for (const args of [["bogus"], ["init", "--force"], ["init", "--lang", "en"], ["init", "extra"]]) {
     assert.equal(parseArgs(args).kind, "usage-error");
@@ -48,7 +48,8 @@ test("受け付ける操作は init・update・uninstall と help だけ", () =>
 
 test("使い方は操作と設定ファイルの直接編集方法を示す", () => {
   const usage = buildUsage(configFields);
-  for (const word of ["init", "update", "uninstall", ".cc-sdd-bootstrap.json", "直接編集"]) assert.ok(usage.includes(word), word);
+  for (const word of ["init", "update", ".cc-sdd-bootstrap.json", "直接編集"]) assert.ok(usage.includes(word), word);
+  assert.ok(!usage.includes("uninstall"), "使い方に uninstall が出ています");
   assert.ok(!usage.includes("--force"));
 });
 
@@ -71,34 +72,19 @@ test("git の最上位でない場所では何も変えず失敗", async (t) => 
   assert.deepEqual(fs.readdirSync(nested), []);
 });
 
-test("壊れた設定を読まずに uninstall し、登録と運用区画を外す", async (t) => {
+test("uninstall は未知の操作として拒否し、何も変えず、使い方（init・update）を標準エラーに出す", async (t) => {
   const root = temporary(t);
   fs.writeFileSync(path.join(root, ".cc-sdd-bootstrap.json"), "{");
-  fs.mkdirSync(path.join(root, ".claude"), { recursive: true });
-  fs.writeFileSync(path.join(root, ".claude/settings.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "node /repo/.agent-hooks/cc-sdd-bootstrap/install-cc-sdd.mjs" }, { type: "command", command: "node user-hook.mjs" }] }] }, userSetting: true }));
-  fs.mkdirSync(path.join(root, ".codex"), { recursive: true });
-  fs.writeFileSync(path.join(root, ".codex/hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "node /repo/.agent-hooks/cc-sdd-bootstrap/install-cc-sdd.mjs" }, { type: "command", command: "node user-hook.mjs" }] }] }, userSetting: true }));
-  fs.mkdirSync(path.join(root, ".agent-hooks/cc-sdd-bootstrap"), { recursive: true });
-  fs.writeFileSync(path.join(root, ".agent-hooks/cc-sdd-bootstrap/user.mjs"), "利用者の配置物");
-  fs.writeFileSync(path.join(root, ".gitignore"), "# 利用者の除外設定\nsecret/\n");
-  const marker = "<!-- cc-sdd-bootstrap:begin（この区画は cc-sdd の導入のたびに書き足される。編集しない） -->\n\n案内\n\n<!-- cc-sdd-bootstrap:end -->\n";
-  fs.writeFileSync(path.join(root, "AGENTS.md"), "利用者の文書\n\n" + marker);
-  fs.writeFileSync(path.join(root, "CLAUDE.md"), `標準文書\n\n${marker}`);
   const streams = io(root, codexIsolation(t));
-  assert.equal(await runCli(["uninstall"], streams.value), 0);
+  assert.equal(await runCli(["uninstall"], streams.value), 1);
+  const { stdout, stderr } = streams.output();
+  assert.equal(stdout, "");
+  assert.match(stderr, /未知の操作です: uninstall/);
+  const usageText = stderr.replace("未知の操作です: uninstall", "");
+  assert.ok(usageText.includes("init") && usageText.includes("update"), stderr);
+  assert.ok(!usageText.includes("uninstall"), "使い方に uninstall が出ています");
   assert.equal(fs.readFileSync(path.join(root, ".cc-sdd-bootstrap.json"), "utf8"), "{");
-  assert.equal(fs.readFileSync(path.join(root, "CLAUDE.md"), "utf8"), "標準文書\n");
-  assert.equal(fs.readFileSync(path.join(root, ".cc-sdd-bootstrap.json"), "utf8"), "{");
-  assert.equal(fs.readFileSync(path.join(root, "AGENTS.md"), "utf8"), "利用者の文書\n");
-  for (const file of [".claude/settings.json", ".codex/hooks.json"]) {
-    const saved = JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
-    assert.equal(saved.userSetting, true);
-    assert.equal(saved.hooks.SessionStart[0].hooks.length, 1);
-    assert.equal(saved.hooks.SessionStart[0].hooks[0].command, "node user-hook.mjs");
-  }
-  assert.equal(fs.readFileSync(path.join(root, ".agent-hooks/cc-sdd-bootstrap/user.mjs"), "utf8"), "利用者の配置物");
-  assert.equal(fs.readFileSync(path.join(root, ".gitignore"), "utf8"), "# 利用者の除外設定\nsecret/\n");
-  assert.match(streams.output().stdout, /成功|取り外し/);
+  assert.deepEqual(fs.readdirSync(root).sort(), [".cc-sdd-bootstrap.json", ".git"]);
 });
 
 test("help 併記時も未知の操作・指定を拒否して問題と使い方を表示", async (t) => {
@@ -155,24 +141,10 @@ test("update の成功にも Codex の承認・worktree 案内を表示する", 
   for (const text of ["対話", "codex exec", "worktree", "本体の checkout", "node .agent-hooks/cc-sdd-bootstrap/install-cc-sdd.mjs", "AGENTS.md"]) assert.ok(output.includes(text), text);
 });
 
-test("取り外しを再実行しても残る対象を runCli で表示する", async (t) => {
-  const root = temporary(t);
-  const iso = codexIsolation(t);
-  const streams = io(root, iso);
-  assert.equal(await runCli(["init"], streams.value), 0);
-  assert.equal(await runCli(["uninstall"], streams.value), 0);
-  const second = io(root, iso);
-  assert.equal(await runCli(["uninstall"], second.value), 0);
-  for (const text of ["取り外す登録・区画はありません", ".cc-sdd-bootstrap.json", ".agent-hooks/cc-sdd-bootstrap/", ".gitignore"]) assert.ok(second.output().stdout.includes(text), text);
-});
-
-test("変更なしと取り外し成功が状態と残る対象を表示する", () => {
+test("変更なしの表示は変更はありませんと、作業の案内を含まない", () => {
   const unchanged = formatSuccess("update", { changes: [], notices: [] });
   assert.match(unchanged, /変更はありません/);
   for (const text of ["codex exec", "worktree", "node .agent-hooks/cc-sdd-bootstrap/install-cc-sdd.mjs"]) assert.ok(!unchanged.includes(text), text);
-  const removed = formatSuccess("uninstall", { changes: [{ kind: "delete", path: ".claude/settings.json" }], notices: [], removed: [".claude/settings.json", "CLAUDE.md"] });
-  for (const text of ["外した", ".claude/settings.json", "CLAUDE.md", ".cc-sdd-bootstrap.json", ".agent-hooks/cc-sdd-bootstrap/", ".gitignore"]) assert.ok(removed.includes(text), text);
-  for (const text of ["codex exec", "worktree", "node .agent-hooks/cc-sdd-bootstrap/install-cc-sdd.mjs"]) assert.ok(!removed.includes(text), text);
 });
 
 test("中止理由ごとにファイル・問題・直し方を表示する", () => {
@@ -227,21 +199,7 @@ test("計画の変更が 0 件の update（2 回目）でも承認の段階を�
   assert.ok(!output.includes(TRUST_NOTE), output);
 });
 
-test("uninstall は承認の記録を取り除き、フックの登録も外す", async (t) => {
-  const root = temporary(t);
-  const iso = codexIsolation(t);
-  assert.equal(await runCli(["init"], io(root, iso).value), 0);
-  const removed = io(root, iso);
-  assert.equal(await runCli(["uninstall"], removed.value), 0);
-  assert.ok(removed.output().stdout.includes("Codex のフックの承認の記録を取り除きました"), removed.output().stdout);
-  const config = path.join(iso.codexHome, "config.toml");
-  assert.equal(recordCount(fs.readFileSync(config, "utf8")), 0);
-  // 登録が 0 件になれば hooks.json は消える。残るなら自分の登録を含まない
-  const hooks = path.join(root, ".codex/hooks.json");
-  assert.ok(!fs.existsSync(hooks) || !fs.readFileSync(hooks, "utf8").includes(".agent-hooks/cc-sdd-bootstrap/"));
-});
-
-test("codex.trustHooks が false のとき、update と uninstall は config.toml を作らず、理由と手での承認の案内を出す", async (t) => {
+test("codex.trustHooks が false のとき、update は config.toml を作らず、理由と手での承認の案内を出す", async (t) => {
   const root = temporary(t);
   const iso = codexIsolation(t);
   const config = path.join(iso.codexHome, "config.toml");
@@ -268,11 +226,6 @@ test("codex.trustHooks が false のとき、update と uninstall は config.tom
   assert.match(unchanged.output().stdout, /変更はありません。/);
   assert.ok(unchanged.output().stdout.includes("手で承認するには"), unchanged.output().stdout);
   assert.ok(!fs.existsSync(config), "変更の無い update が config.toml を作りました");
-
-  const removed = io(root, iso);
-  assert.equal(await runCli(["uninstall"], removed.value), 0);
-  assert.ok(removed.output().stdout.includes("false"), removed.output().stdout);
-  assert.ok(!fs.existsSync(config), "uninstall が config.toml を作りました");
 });
 
 test("CODEX_HOME のディレクトリが無いと、理由と案内を出し、終了コードは 0", async (t) => {
@@ -333,52 +286,6 @@ async function primeRecords(root, iso) {
   assert.equal(recordCount(fs.readFileSync(config, "utf8")), CODEX_RECORDS);
   return config;
 }
-
-/** 統合試験用の git。利用者の git の設定に依存しないよう、グローバル・システムの設定を空にする */
-function gitRun(cwd, args) {
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: "", GIT_CONFIG_SYSTEM: "" };
-  delete env.GIT_DIR;
-  delete env.GIT_WORK_TREE;
-  const result = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd, encoding: "utf8", env });
-  assert.equal(result.status, 0, `git ${args.join(" ")} が失敗: ${result.stderr}`);
-  return result.stdout;
-}
-
-test("worktree の uninstall は承認の記録を外さず理由を出し、本体の uninstall で取り除く", async (t) => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), "cli-wt-"));
-  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
-  const main = path.join(base, "main");
-  fs.mkdirSync(main);
-  gitRun(main, ["init", "-q"]);
-  const iso = codexIsolation(t);
-  const config = path.join(iso.codexHome, "config.toml");
-
-  // 本体で init（記録はカタログの件数）し、commit してから worktree を作る
-  const initialized = io(main, iso);
-  assert.equal(await runCli(["init"], initialized.value), 0, initialized.output().stderr);
-  assert.equal(recordCount(fs.readFileSync(config, "utf8")), CODEX_RECORDS);
-  gitRun(main, ["add", "-A"]);
-  gitRun(main, ["commit", "-q", "-m", "導入"]);
-  const wt = path.join(base, "wt");
-  gitRun(main, ["worktree", "add", "-q", "--detach", wt]);
-  const before = fs.readFileSync(config, "utf8");
-
-  // worktree での uninstall
-  const fromWorktree = io(wt, iso);
-  assert.equal(await runCli(["uninstall"], fromWorktree.value), 0, fromWorktree.output().stderr);
-  const output = fromWorktree.output().stdout;
-  assert.ok(output.includes("worktree"), output);
-  assert.ok(output.includes("変更していません"), output);
-  assert.equal(fs.readFileSync(config, "utf8"), before, "worktree の uninstall が config.toml を変えました");
-  const wtHooks = path.join(wt, ".codex/hooks.json");
-  assert.ok(!fs.existsSync(wtHooks) || !fs.readFileSync(wtHooks, "utf8").includes(".agent-hooks/cc-sdd-bootstrap/"));
-
-  // 本体での uninstall で記録が取り除かれる
-  const fromMain = io(main, iso);
-  assert.equal(await runCli(["uninstall"], fromMain.value), 0, fromMain.output().stderr);
-  assert.ok(fromMain.output().stdout.includes("取り除きました"), fromMain.output().stdout);
-  assert.equal(recordCount(fs.readFileSync(config, "utf8")), 0);
-});
 
 test("適用の途中で失敗した init は終了コード 1 で、承認の記録を書かない", async (t) => {
   // 導入先の配置物の置き場を読み取り専用にして、適用（applyPlan）を確実に失敗させる。root では権限が効かないため除外

@@ -59,7 +59,7 @@ function readJson(file) {
   return JSON.parse(fs.readFileSync(file, "utf8"));
 }
 
-test("一時の git リポジトリで init・利用者設定を保つ update・uninstall を通して実行できる", (t) => {
+test("一時の git リポジトリで init・利用者設定を保つ update を通して実行できる", (t) => {
   const root = temporary(t);
   const initialized = runOrSkip(t, root, ["init"]);
   if (!initialized) return;
@@ -121,35 +121,6 @@ test("一時の git リポジトリで init・利用者設定を保つ update・
   assert.equal(fs.readFileSync(config, "utf8"), brokenText);
   fs.writeFileSync(config, configText);
 
-  const claudeDoc = "# 標準の Claude 文書\n\n標準部分を残す。\n";
-  const agentsDoc = "# 標準の Codex 文書\n\n標準部分を残す。\n";
-  const claudeSection = fs.readFileSync(path.join(deploy, "agent-section-claude.md"), "utf8");
-  const codexSection = fs.readFileSync(path.join(deploy, "agent-section-codex.md"), "utf8");
-  fs.writeFileSync(path.join(root, "CLAUDE.md"), `${claudeDoc}\n${claudeSection}`);
-  fs.writeFileSync(path.join(root, "AGENTS.md"), `${agentsDoc}\n${codexSection}`);
-
-  const removed = runOrSkip(t, root, ["uninstall"]);
-  if (!removed) return;
-  assert.equal(removed.status, 0, removed.stderr);
-  for (const [file, event] of [[claudeSettings, "UserPromptSubmit"], [codexHooks, "SessionStart"]]) {
-    const hooks = readJson(file);
-    assert.equal(hooks.userSetting, "保持する値");
-    assert.ok(hooks.hooks[event].some((group) => group.hooks?.some((hook) => hook.command === "利用者の同じ組のフック")));
-    assert.ok(hooks.hooks[event].some((group) => group.matcher === "利用者の組"));
-    assert.ok(!JSON.stringify(hooks).includes(".agent-hooks/cc-sdd-bootstrap/"));
-  }
-  for (const [file, standard, markers] of [
-    [path.join(root, "CLAUDE.md"), claudeDoc, "cc-sdd-bootstrap:"],
-    [path.join(root, "AGENTS.md"), agentsDoc, "cc-sdd-bootstrap:"],
-  ]) {
-    const content = fs.readFileSync(file, "utf8");
-    assert.ok(content.includes(standard));
-    assert.ok(!content.includes(markers));
-  }
-  assert.ok(fs.existsSync(config));
-  assert.ok(fs.existsSync(path.join(deploy, "install-cc-sdd.mjs")));
-  assert.ok(fs.existsSync(ignore));
-  assert.match(fs.readFileSync(ignore, "utf8"), /^# 利用者の除外設定$/m);
 });
 
 test("git の最上位でない場所では何も変更しない", (t) => {
@@ -247,7 +218,7 @@ test("定義のファイルに差分が無く設定の変更で新しい知ら�
   assert.match(changed.stdout, novel);
 });
 
-test("一時の git リポジトリで init すると承認の記録がカタログの Codex の登録数だけ書かれ、uninstall で取り除かれる", (t) => {
+test("一時の git リポジトリで init すると承認の記録がカタログの Codex の登録数だけ書かれる", (t) => {
   const root = temporary(t);
   const initialized = runOrSkip(t, root, ["init"]);
   if (!initialized) return;
@@ -264,13 +235,6 @@ test("一時の git リポジトリで init すると承認の記録がカタロ
     assert.ok(fs.existsSync(path.join(root, ".agent-hooks/cc-sdd-bootstrap", name)), `${name} が導入先に写されていません`);
   }
 
-  const removed = runOrSkip(t, root, ["uninstall"]);
-  if (!removed) return;
-  assert.equal(removed.status, 0, removed.stderr);
-  assert.match(removed.stdout, /Codex のフックの承認の記録を取り除きました/);
-  assert.equal((fs.readFileSync(config, "utf8").match(/trusted_hash/g) ?? []).length, 0);
-  const hooks = path.join(root, ".codex/hooks.json");
-  assert.ok(!fs.existsSync(hooks) || !fs.readFileSync(hooks, "utf8").includes(".agent-hooks/cc-sdd-bootstrap/"));
 });
 
 // ---- 古い導入先への更新（feasibility の撤去。要件 5.1〜5.6） ----
