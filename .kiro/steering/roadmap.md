@@ -80,6 +80,8 @@ cc-sdd（Kiro 方式の仕様駆動開発のスキル集）の運用一式を、
 - [x] feasibility-review -- 2026-11-29 に撤去（slim-phase1）。関門・区画の文章・テストは撤去済み。spec 文書と各 spec の `feasibility.md` の削除は slim-phase1 のタスク 6.2 で行う. Dependencies: installer-core, kiro-gate
 - [x] codex-hook-trust -- 導入・更新の行程で Codex のフックの信頼の承認の記録（`~/.codex/config.toml` の `trusted_hash`）を自動で書き、Claude から起動する `codex exec` の子には `--dangerously-bypass-hook-trust` を付ける（併用）。最初にハッシュの計算方法を PoC で特定する. Dependencies: installer-core, subagent-delegation
 - [x] ~~work-branch-flow~~（2026-11-29 に撤去。slim-phase2）-- 設定のオプション（既定 on）で、新機能追加系の作業（kiro-discovery・spec-init/quick/batch・kiro-impl）の前に作業ブランチにいることをフックで強制し、kiro-validate-impl の後は PR を作る（文章＋終了時の停止）。brw を知らない前提で、ブランチ作成・PR 作成の操作を試みるだけにし、brw 導入済みならそのフックの拒否で brw の手順へ移る. Dependencies: installer-core, kiro-gate
+- [ ] local-first-setup -- ローカルの初回入力で cc-sdd をセットアップし、上流の生成資材をすべて Git 管理から外す. Dependencies: none
+- [ ] task-subagent-profiles -- 作業ごとに Claude Code と Codex の子エージェントのモデル・推論量を選べるようにする. Dependencies: local-first-setup
 
 ## 経緯
 
@@ -132,7 +134,36 @@ branch-release-workflow のリポジトリで `/kiro-discovery` を実行して�
 
 - [x] slim-phase2 -- work-branch-flow の撤去と、subagent-delegation の縮小（静的な定義・別提供元の入口だけを残す）. Dependencies: slim-phase1
 - 2026-11-29: slim-phase2 の実装（タスク 1.1〜5.1）を作業ブランチで進めた。作業ブランチの関門・子のモデルの拒否・動的な定義の生成・設定 `workflow`・`subagents` を撤去し、静的な定義（Claude 用 4・Codex 用 1）と固定の入口 `delegate.mjs` に縮めた。区画は 11 行。
-- [x] slim-phase3 -- `uninstall` の撤去と、CLAUDE.md・AGENTS.md の区画の目印・案内文の全廃（判定は文面、古いときは cc-sdd を入れ直す）. Dependencies: slim-phase2
-- 2026-11-30: Phase 3 の discovery。BRW を 1.5.0 へ更新（プラグイン・Codex の clone・`.gitignore` の `/.worktree/`）し、宣言の `autoApprove`・`preview` を削った。利用者の判断: 区画の目印は全廃し判定を文面で行う。brief: `.kiro/specs/slim-phase3/brief.md`。
-- [x] delegate-enforcement -- 調査・レビュー・デバッグの静的な定義の起動を、`delegate.mjs` を先に実行していなければフックが拒否する（終了コード 0 以外なら戻れる）。区画の箇条も整理する. Dependencies: slim-phase3
-- 2026-12-01: BRW からの報告（`.kiro/discovery-notes/subagent-delegation-enforcement-discovery.md`）を受けた discovery。利用者の判断: 拒否するフックを足し区画も整理、戻れる条件は終了コード 0 以外、slim-phase3 の後に進める。`git diff` の食い違いは別件。brief: `.kiro/specs/delegate-enforcement/brief.md`。
+
+## ローカル運用への全面刷新（2026-12-04）
+
+利用者は破壊的な変更を許容し、全面的な設計の見直しを選んだ。公開する仕様は、コントリビューターの初回入力から始まるセットアップと、作業による子エージェントのモデル・推論量の使い分けに絞る。Claude Code と Codex のローカル CLI を対象とする。
+
+### 採用方針
+
+- アプリケーションのリポジトリには、セットアップを始めるための bootstrap の設定・入口と、プロジェクト固有の仕様・運用文書を置ける。cc-sdd が生成する資材はエージェントが見つける作業ツリー内の位置に置き、Git 管理から外す。リポジトリ外への導入とリンクを組み合わせる方式は、利用者が作業ツリー内の方式を選んだため候補から外した。
+- 初回入力でセットアップを始める。使用中のセッションで Kiro コマンドを発見できれば利用し、再起動が必要な場合はその手順を示す。毎回の導入、クラウドの準備、先読みの強制、フック承認の自動書き込み、配布元の最新照会、委任の強制、作業ブランチの強制は新しい製品仕様の対象外とする。
+- ローカルのセットアップと、エージェントごとの作業別設定を分ける。後者は作業別のモデル・推論量と各 CLI の標準の設定を扱う。既存の別提供元 CLI の入口・実行記録・フォールバックの関門は廃止候補とする。
+
+### 既存仕様の棚卸し
+
+手元の `develop` の10仕様と、ローカルに保存された `origin/develop` の `1c05961` に加わった2仕様を確認した。次の表を要件と設計の照合に使い、各行の引き継ぎ先を確認してから、旧仕様と関連資料を作業ツリーから間引く。旧版の内容は Git 履歴で参照できる。
+
+| 既存仕様 | 刷新後の扱い |
+|---|---|
+| installer-core | 導入の入口と Git 除外を local-first-setup へ移す。汎用の配置・更新計画と取り外し契約は廃止候補。 |
+| session-install | 初回入力、固定版・言語、失敗時に再 pull して両方のインストールを最初から再試行する案内を local-first-setup へ移す。クラウドと複数段の関門は廃止候補。 |
+| kiro-gate | 手順書の先読みを強制する独立機能と、その状態管理を廃止候補にする。 |
+| subagent-delegation | 作業別のモデル・推論量を task-subagent-profiles へ移す。旧役割表、拒否、別提供元の呼び出し契約と独立レビューの重複管理を廃止候補にする。 |
+| codex-hook-trust | 初回に必要な標準の信頼・承認手順だけを local-first-setup へ移す。承認の自動書き込みと省略指定を廃止候補にする。 |
+| install-freshness | 指定した版・言語でセットアップ済みか確認することを local-first-setup へ移す。配布元照会と配置物の指紋照合を廃止候補にする。 |
+| poc-records | 外部の実動作に依存する前提の確認記録は開発手順として残す。旧実現性の関門に結び付いた製品仕様、専用出力とテストは廃止候補。 |
+| visible-stop | セットアップ失敗が利用者に伝わり再試行できることを local-first-setup へ移す。汎用の停止表示とクラウド画面の仕様は廃止候補。 |
+| slim-phase1 | 短い案内と実現性の関門の撤去を踏まえ、移行済みの仕様文書を整理対象にする。 |
+| slim-phase2 | 静的な定義を候補として task-subagent-profiles で再評価する。廃止済みの強制と互換層の仕様を整理対象にする。 |
+| slim-phase3 | アンインストール廃止を踏まえ、利用者の文書を保存する条件を local-first-setup へ移す。運用文書の目印や全文一致を含む旧契約は整理対象。 |
+| delegate-enforcement | 委任の強制、起動・再開の拒否、結果記録は廃止候補。利用者の作業別選択を task-subagent-profiles で検証する。 |
+
+### テストの整理
+
+先行コミットのテストファイルは29件。各テストを新要件との対応で点検する。自動テストでは、新しいチェックアウトでの初回セットアップ、生成資材の Git 除外、プロジェクト固有ファイルの保全、失敗時の再試行案内、作業別設定の反映を確認する。CLI 固有の初回入力と、実際の子のモデル・推論量は対応する CLI の実機で確認する。廃止機能の契約、内部の分割だけを確かめるテスト、同じ外部動作を繰り返すテストを削除候補にする。
