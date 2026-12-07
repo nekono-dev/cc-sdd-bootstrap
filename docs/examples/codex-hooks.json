@@ -1,0 +1,11 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node \"$(git rev-parse --show-toplevel)/.codex/hooks/require-cc-sdd-agent-codex.mjs\"", "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}

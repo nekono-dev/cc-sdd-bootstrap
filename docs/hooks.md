@@ -10,6 +10,7 @@ cc-sdd-bootstrap は、フックを**導入しません**。SKILL.md の文章�
 | フック | 止めるもの | 対象 |
 |---|---|---|
 | `require-cc-sdd-agent.mjs` | 役割別の定義（`cc-sdd-implement` / `investigate` / `review` / `debug` / `author`）以外の子の起動 | Claude Code |
+| `require-cc-sdd-agent-codex.mjs` | 役割別の定義（`cc_sdd_*`）以外の子の起動 | Codex |
 
 止められない・扱わないもの: 指揮役が子を使わずに自分でファイルを編集すること、レビューを別の提供元へ任せること（`delegate.mjs`。これは SKILL.md の文章で指示される）。
 
@@ -55,18 +56,29 @@ Agent ツールを subagent_type=general-purpose で 1 回だけ呼んでくだ�
 ### 注意
 
 - 任意の組み込みの子（`Explore` など）や、利用者自身が定義した子も拒否されます。使いたい場合は、スクリプトの正規表現に名前を足してください。
-- 子の名前の規則は `cc-sdd-<役割>` です。役割の名前を変える場合は、スクリプトも合わせます。
+- 子の名前の規則は、Claude が `cc-sdd-<役割>`、Codex が `cc_sdd_<役割>` です。役割の名前を変える場合は、スクリプトも合わせます。
 
-## Codex への登録（未確認）
+## Codex への登録（動作確認済み）
 
-Codex でも、プロジェクトの `.codex/hooks.json` にフックを登録できます。ただし次の点は、この手順では**確認していません**。
+前提: Codex CLI 0.174 で確認しました（ツール名などは版で変わる可能性があります）。
 
-- 子（カスタムエージェント）の起動が、フックの `PreToolUse` の対象になるか、そのときのツール名と入力の形。
-- そのため、Claude Code 用のスクリプトをそのまま使えるかどうかは分かりません。
+実機で分かったこと:
 
-登録の流れ（フックの登録そのものの形式）は次のとおりです。
+- 子の起動（`spawn_agent`）は、`PreToolUse` の対象になります。ツール名は `collaborationspawn_agent`、子の種類は `tool_input.agent_type` に入ります。
+- 終了コード 2 で起動が拒否され、理由が指揮役に返ります（「Tool call blocked by PreToolUse hook: …」）。指揮役は、別の子で再試行せず、拒否を報告して止まることもあります。
+- 子の起動への指示文（`message`）は暗号化されていて、フックでは読めません。
+- 待ち受け（`wait_agent`）や、子の中で実行されるツール（`Bash` など）も、同じフックを通ります。そのためスクリプトは、ツール名に `spawn_agent` を含むものだけを対象にします。
 
-1. 導入先の `.codex/hooks.json` に、`PreToolUse` を足します（形式は Claude Code とほぼ同じで、`command` にスクリプトを指定します）。
+手順:
+
+1. 導入先のリポジトリに、フックのスクリプトを置きます。
+
+   ```bash
+   mkdir -p .codex/hooks
+   cp <このツールのリポジトリ>/docs/examples/require-cc-sdd-agent-codex.mjs .codex/hooks/
+   ```
+
+2. 導入先の `.codex/hooks.json` に、次を足します（既にあれば、`PreToolUse` の配列に 1 件を追加します）。同じ内容が [examples/codex-hooks.json](examples/codex-hooks.json) にあります。
 
    ```json
    {
@@ -74,7 +86,7 @@ Codex でも、プロジェクトの `.codex/hooks.json` にフックを登録�
        "PreToolUse": [
          {
            "hooks": [
-             { "type": "command", "command": "node \"$(git rev-parse --show-toplevel)/.codex/hooks/<スクリプト>.mjs\"", "timeout": 10 }
+             { "type": "command", "command": "node \"$(git rev-parse --show-toplevel)/.codex/hooks/require-cc-sdd-agent-codex.mjs\"", "timeout": 10 }
            ]
          }
        ]
@@ -82,8 +94,14 @@ Codex でも、プロジェクトの `.codex/hooks.json` にフックを登録�
    }
    ```
 
-2. **承認が必要です。** Codex のフックは、人が対話画面で承認するまで動きません（`codex exec` は未承認のフックを黙って飛ばします）。cc-sdd-bootstrap は、承認を自動では書き込みません。Codex を対話で起動し、フックの承認を求められたら許可してください。
-3. スクリプトの入力の形は、実際の入力を一度記録して確かめてから、拒否の条件を書いてください。
+3. **プロジェクトの信頼と、フックの承認が必要です。** Codex を対話で起動し、承認を求められたら許可してください（`codex exec` は未承認のフックを黙って飛ばします）。cc-sdd-bootstrap は、承認を書き込みません。
+4. `.codex/hooks/` と `.codex/hooks.json` を、チームで共有するならコミットします。cc-sdd-bootstrap の `.gitignore` は、これらを除外しません（除外するのは `.codex/agents/cc_sdd_*.toml` と `.codex/config.toml` だけです）。
+
+確認の方法（任意）:
+
+```text
+子エージェントを 1 つ起動して。agent_type は worker、依頼内容は「1+1 を答える」。
+```
 
 ## 外す方法
 
