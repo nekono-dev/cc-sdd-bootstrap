@@ -74,13 +74,13 @@ cc-sdd のスキルは、子を「起動せよ」と書くだけで、どのモ�
   "format": 1,
   "models": {
     "claude": { "review": { "model": "opus", "effort": "high" } },
-    "codex": { "review": { "model": "gpt-6.2-astra" } }
+    "codex": { "review": { "model": "astra" } }
   }
 }
 ```
 
 - Claude の思考量は `low / medium / high / xhigh / max`、Codex は `low / medium / high / xhigh / max / ultra`。
-- Codex のモデル名は、実行時に `codex debug models` の一覧と照らし、無ければ止まります。
+- Codex のモデル名は、実行時に `codex debug models` の一覧と照らし、解決できなければ止まります。正式名（`gpt-6.2-sol`）のほか、短い名前（`sol`、`luna` など）も書けます。導入時に、一覧の正式名へ解決されます（同じ名前が複数の版にあるときは、最新の版。例: `sol` は `gpt-6.2-sol`）。版が決められないときは候補を出して止まります。Claude の別名（`haiku` など）は `claude` コマンドが解釈します。
 
 ### 子の指示文の言語
 

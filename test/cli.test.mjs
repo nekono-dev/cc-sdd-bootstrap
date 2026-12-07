@@ -106,7 +106,7 @@ test('Codex のモデルが実在しなければ、cc-sdd を実行する前に�
   const dir = await newRepo();
   let called = false;
   const d = { ...deps(async () => { called = true; }), listModels: async () => ['other'] };
-  await assert.rejects(run(['--dir', dir], d), /存在しないモデル/);
+  await assert.rejects(run(['--dir', dir], d), /モデル名を決められません/);
   assert.equal(called, false);
 });
 

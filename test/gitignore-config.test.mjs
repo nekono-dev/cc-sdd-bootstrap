@@ -63,6 +63,19 @@ test('checkCodexModels: 実在しないモデルは ModelError、一覧が無け
   assert.equal(checkCodexModels(DEFAULT_MODELS.codex, all).warning, null);
 });
 
+test('checkCodexModels: 短い名前は正式名に解決し、複数・該当なしは止める', () => {
+  const avail = ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-luna', 'gpt-6.2-astra'];
+  const m = { review: { model: 'sol', effort: 'medium' }, implement: { model: 'gpt-6-luna', effort: 'high' } };
+  const r = checkCodexModels(m, avail);
+  assert.equal(r.models.review.model, 'gpt-6.2-sol');
+  assert.equal(r.models.review.effort, 'medium');
+  assert.equal(r.models.implement.model, 'gpt-6-luna');
+  assert.equal(checkCodexModels({ r: { model: 'luna', effort: 'low' } }, avail).models.r.model, 'gpt-6-luna');
+  assert.throws(() => checkCodexModels({ review: { model: 'gpt', effort: 'low' } }, avail), /版が決まりません/);
+  assert.throws(() => checkCodexModels({ review: { model: 'nova', effort: 'low' } }, avail), /該当なし/);
+  assert.equal(checkCodexModels(m, null).models, m);
+});
+
 test('mergeFiles: 同一内容の共有パスは 1 つに、食い違いは PlaceError', () => {
   const a = new Map([['.kiro/x', Buffer.from('1')], ['CLAUDE.md', Buffer.from('c')]]);
   const b = new Map([['.kiro/x', Buffer.from('1')], ['AGENTS.md', Buffer.from('a')]]);
