@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { addAgents, applyPatches, PatchError, renderClaudeAgent, renderCodexAgent } from '../lib/overlay.mjs';
+import { addAgents, addConductorRule, applyPatches, PatchError, renderClaudeAgent, renderCodexAgent } from '../lib/overlay.mjs';
 import { DEFAULT_MODELS, ROLE_NAMES } from '../lib/roles.mjs';
 
 const patches = JSON.parse(await readFile(new URL('../patches/skills.json', import.meta.url), 'utf8'));
@@ -96,4 +96,19 @@ test('委任のコマンドは設定で上書きしたモデルを使う', () =>
   const files = fixture('claude');
   applyPatches(files, 'claude', patches.claude, models);
   assert.match(files.get('.claude/skills/kiro-impl/SKILL.md').toString(), /--to codex --model gpt-6\.2-astra --effort high/);
+});
+
+test('指揮役の決まり: 標準文書の末尾に、役割ごとの子とレビューの委任先が書き足される', () => {
+  const claude = new Map([['CLAUDE.md', Buffer.from('# cc-sdd\n')]]);
+  addConductorRule(claude, 'claude');
+  const text = claude.get('CLAUDE.md').toString();
+  assert.match(text, /^# cc-sdd\n/);
+  assert.match(text, /subagent_type: cc-sdd-implement/);
+  assert.match(text, /--to codex --model gpt-6\.2-sol/);
+  const codex = new Map([['AGENTS.md', Buffer.from('# cc-sdd')]]);
+  addConductorRule(codex, 'codex');
+  const t2 = codex.get('AGENTS.md').toString();
+  assert.match(t2, /`cc_sdd_author` custom agent/);
+  assert.match(t2, /--to claude --model sonnet/);
+  assert.throws(() => addConductorRule(new Map(), 'claude'), PatchError);
 });
