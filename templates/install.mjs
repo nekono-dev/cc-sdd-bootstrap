@@ -59,7 +59,8 @@ function main() {
     return;
   }
   try {
-    const spec = `${source}#${ref}`;
+    // npm 10 は、40 桁のコミットを直接指定すると失敗する（"GitFetcher requires an Arborist constructor"）。12 桁なら通る。
+    const spec = `${source}#${/^[0-9a-f]{40}$/.test(ref) ? ref.slice(0, 12) : ref}`;
     const r = spawnSync('npx', ['--yes', spec], { cwd: root, encoding: 'utf8', timeout: TIMEOUT_MS, env: { ...process.env, CC_SDD_BOOTSTRAP_INSTALLER: '1' } });
     if (r.status === 0) {
       say(
