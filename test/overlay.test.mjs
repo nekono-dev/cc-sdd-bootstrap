@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { addAgents, addCodexConfig, applyPatches, PatchError, renderClaudeAgent, renderCodexAgent } from '../lib/overlay.mjs';
+import { WORK_RULE, addAgents, addCodexConfig, applyPatches, PatchError, renderClaudeAgent, renderCodexAgent } from '../lib/overlay.mjs';
 import { DEFAULT_MODELS, ROLE_NAMES } from '../lib/roles.mjs';
 
 const patches = JSON.parse(await readFile(new URL('../patches/skills.json', import.meta.url), 'utf8'));
@@ -118,4 +118,11 @@ test('Codex の権限設定: 通信は許し、書き込みは作業ツリーに
   assert.match(text, /^sandbox_mode = "workspace-write"$/m);
   assert.match(text, /^\[sandbox_workspace_write\]\nnetwork_access = true$/m);
   assert.doesNotMatch(text, /danger-full-access|writable_roots/);
+});
+
+test('すべての子の定義に、作業場所の決まりが入る', () => {
+  for (const role of ROLE_NAMES) {
+    assert.ok(renderClaudeAgent(role, DEFAULT_MODELS.claude[role]).includes(WORK_RULE));
+    assert.ok(renderCodexAgent(role, DEFAULT_MODELS.codex[role]).includes(WORK_RULE));
+  }
 });
