@@ -41,7 +41,7 @@
       "skill": "kiro-validate-impl",
       "find": "#### Subagent Dispatch (parallel)\n",
       "where": "after",
-      "text": "\nStart every validation subagent with `subagent_type: {review}`.\n"
+      "text": "\n**Cross-vendor validation (required)**: Run the independent validation dimensions that only need reading (requirements coverage, design alignment, cross-task integration, and any other read-only dimension you choose) on the other provider, in parallel: write one prompt file per dimension under `~/.cache/cc-sdd-bootstrap-scratch/` (not in the repository), then start all of them at the same time with one shell command that launches each `{delegate}` in the background (`&`) with its own output file, followed by `wait` (at most 4 at once), and read each dimension's report from its output file. Keep running the test suite yourself, in the main context or in a sub-agent started with `subagent_type: {review}`. If a delegated command exits non-zero (the other provider's CLI is missing, not signed in, or failed), do not retry: perform that dimension yourself in this conversation and tell the user in one line that the cross-vendor validation was unavailable for it. Do not start the delegated dimensions as sub-agents.\n"
     },
     {
       "skill": "kiro-spec-tasks",
@@ -103,7 +103,7 @@
       "skill": "kiro-validate-impl",
       "find": "#### Sub-agent Dispatch (parallel)\n",
       "where": "after",
-      "text": "\nSpawn every validation sub-agent with the `{review}` custom agent.\n"
+      "text": "\n**Cross-vendor validation (required)**: Run the independent validation dimensions that only need reading (requirements coverage, design alignment, cross-task integration, and any other read-only dimension you choose) on the other provider, in parallel: write one prompt file per dimension under `~/.cache/cc-sdd-bootstrap-scratch/` (not in the repository), then start all of them at the same time with one shell command that launches each `{delegate}` in the background (`&`) with its own output file, followed by `wait` (at most 4 at once), and read each dimension's report from its output file. Keep running the test suite yourself, in the main context or in a sub-agent that uses the `{review}` custom agent. If a delegated command exits non-zero (the other provider's CLI is missing, not signed in, or failed), do not retry: perform that dimension yourself in this conversation and tell the user in one line that the cross-vendor validation was unavailable for it. Do not start the delegated dimensions as sub-agents.\n"
     },
     {
       "skill": "kiro-validate-gap",

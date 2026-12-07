@@ -31,6 +31,11 @@ test('Claude の書き換え: 全箇所に役割別の定義名が入る', () =>
   assert.match(impl, /perform the review yourself/);
   assert.doesNotMatch(impl, /\{(implement|review|debug|delegate)\}/);
   assert.match(files.get('.claude/skills/kiro-spec-batch/SKILL.md').toString(), /cc-sdd-author/);
+  // 最終検証は、読み取りだけの観点を Codex へ並列で任せる
+  const validate = files.get('.claude/skills/kiro-validate-impl/SKILL.md').toString();
+  assert.match(validate, /in parallel/);
+  assert.match(validate, /--to codex --model gpt-6\.2-sol/);
+  assert.match(validate, /subagent_type: cc-sdd-review/);
 });
 
 test('Codex の書き換え: 下線の定義名が入り、spec-reviewer の固定指定は消える', () => {

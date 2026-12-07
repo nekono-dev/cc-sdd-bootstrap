@@ -99,9 +99,9 @@ cc-sdd のスキルは、子を「起動せよ」と書くだけで、どのモ�
 | Claude Code | Codex（`codex exec`） | `gpt-6.2-sol` / medium |
 | Codex | Claude Code（`claude -p`） | `sonnet` / medium |
 
-- 対象は、`kiro-impl` のタスクごとのレビュー（修正後の再レビューを含む）と、`kiro-spec-batch` の仕様間の整合レビューです。`kiro-spec-tasks`・`kiro-spec-quick` などの軽い確認と、`kiro-validate-impl` の検証は、これまでどおり指揮役と同じ提供元の `review` の子が行います。
+- 対象は、`kiro-impl` のタスクごとのレビュー（修正後の再レビューを含む）と、`kiro-spec-batch` の仕様間の整合レビュー、`kiro-validate-impl` の最終検証のうち読み取りだけで済む観点（要件の網羅・設計との整合・タスク間の結合）です。最終検証の観点は**並列に**任せます（同時に最大 4 件）。テストの実行は、指揮役が自分で（または同じ提供元の `review` の子が）行います。`kiro-spec-tasks`・`kiro-spec-quick` などの軽い確認は、これまでどおり同じ提供元の `review` の子が行います。
 - 任せた先は**読み取り専用**で動きます（Codex は read-only サンドボックス、Claude は `Read・Grep・Glob` と `git diff・log・show・status` だけ）。テスト結果は指揮役が指示に含めます。
-- **相手の CLI が使えないとき**（未導入・未ログイン・失敗・時間切れ）は、再試行せず、**指揮役が自分でレビュー**します（`kiro-review` の手順を指揮役の会話の中で適用し、使えなかったことを 1 行で知らせます）。
+- **相手の CLI が使えないとき**（未導入・未ログイン・失敗・時間切れ）は、再試行せず、**指揮役が自分でレビュー**（並列の場合は、失敗した観点だけ）します（`kiro-review` の手順を指揮役の会話の中で適用し、使えなかったことを 1 行で知らせます）。
 - 任せた先から、さらに別の提供元へ任せることはしません（`CC_SDD_BOOTSTRAP_DELEGATED`）。
 - 実行するコマンドは、導入時に SKILL.md へ書き込まれます。モデル名は `.cc-sdd-bootstrap.json` の `models.<相手の提供元>.review` で変えられます。
 
