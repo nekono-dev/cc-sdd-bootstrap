@@ -1,0 +1,157 @@
+{
+  "_説明": "cc-sdd の SKILL.md は子を起動すると書くだけで、どの定義（＝どのモデル）で起動するかを指定しない。この表は、起動指示の箇所に『役割別の子の定義で起動する』を差し込む唯一の接続点。find が expect 回（既定 1）見つからなければ導入を止める。text 内の {implement} {investigate} {review} {debug} {author} は、Claude では cc-sdd-<役割>、Codex では cc_sdd_<役割> に置き換わる。where は find の直前(before)・直後(after)・置き換え(replace)。",
+  "claude": [
+    {
+      "skill": "kiro-impl",
+      "find": "**Delegation scope**: Use native subagents",
+      "where": "before",
+      "text": "**Subagent definitions (required)**: Start every subagent in this skill with an explicit `subagent_type` so that the role's model and effort apply: the implementer (including every re-dispatch after review feedback, context requests, and debug retries) with `subagent_type: {implement}`; the reviewer with `subagent_type: {review}`; the debug subagent with `subagent_type: {debug}`. Do not start these roles with the default general-purpose agent.\n\n"
+    },
+    {
+      "skill": "kiro-spec-batch",
+      "find": "For each wave, dispatch all features in the wave as **parallel subagents** via the Agent tool.",
+      "where": "after",
+      "text": " Start each of these subagents with `subagent_type: {author}`."
+    },
+    {
+      "skill": "kiro-spec-batch",
+      "find": "After all waves complete, dispatch a **single subagent** for cross-spec consistency review.",
+      "where": "after",
+      "text": " Start the reviewer with `subagent_type: {review}`; fix subagents dispatched afterwards use `subagent_type: {author}`."
+    },
+    {
+      "skill": "kiro-discovery",
+      "find": "**Delegate to subagent via Agent tool** (keeps exploration out of main context):",
+      "where": "after",
+      "text": " Start every subagent dispatched in this skill (exploration, technical research, viability check) with `subagent_type: {investigate}`."
+    },
+    {
+      "skill": "kiro-spec-requirements",
+      "find": "**Delegate to subagent via Agent tool** (keeps exploration out of main context):",
+      "where": "after",
+      "text": " Start every research subagent with `subagent_type: {investigate}`."
+    },
+    {
+      "skill": "kiro-spec-design",
+      "find": "#### Parallel Research (subagent dispatch)\n",
+      "where": "after",
+      "text": "\nStart every research subagent with `subagent_type: {investigate}`.\n"
+    },
+    {
+      "skill": "kiro-validate-impl",
+      "find": "#### Subagent Dispatch (parallel)\n",
+      "where": "after",
+      "text": "\nStart every validation subagent with `subagent_type: {review}`.\n"
+    },
+    {
+      "skill": "kiro-spec-tasks",
+      "find": "spawn one fresh review subagent for this step",
+      "where": "after",
+      "text": " (with `subagent_type: {review}`)"
+    },
+    {
+      "skill": "kiro-spec-quick",
+      "find": "If the host supports fresh subagents, use one.",
+      "where": "after",
+      "text": " Start it with `subagent_type: {review}`."
+    },
+    {
+      "skill": "kiro-spec-quick",
+      "find": "Prefer a fresh review subagent when the host supports it.",
+      "where": "after",
+      "text": " Start it with `subagent_type: {review}`."
+    }
+  ],
+  "codex": [
+    {
+      "skill": "kiro-impl",
+      "find": "**Delegation scope**: Use native subagents",
+      "where": "before",
+      "text": "**Subagent definitions (required)**: Spawn every sub-agent in this skill by explicitly naming its custom agent, so that the role's model and reasoning effort apply: the implementer (including every re-spawn after review feedback, context requests, and debug retries) with the `{implement}` custom agent; the reviewer with the `{review}` custom agent; the debug sub-agent with the `{debug}` custom agent. Do not use an unnamed default sub-agent for these roles.\n\n"
+    },
+    {
+      "skill": "kiro-spec-batch",
+      "find": "For each wave, dispatch all features in the wave as **parallel sub-agents**.",
+      "where": "after",
+      "text": " Spawn each of these sub-agents with the `{author}` custom agent."
+    },
+    {
+      "skill": "kiro-spec-batch",
+      "find": "Use the `spec-reviewer` custom agent if available (configured with `model = \"gpt-5.4\"` and `model_reasoning_effort = \"high\"` in `.codex/agents/spec-reviewer.toml`).",
+      "where": "replace",
+      "text": "Use the `{review}` custom agent; fix sub-agents dispatched afterwards use the `{author}` custom agent."
+    },
+    {
+      "skill": "kiro-discovery",
+      "find": "**Delegate to sub-agent** (keeps exploration out of main context):",
+      "where": "after",
+      "text": " Spawn every sub-agent in this skill (exploration, technical research, viability check) with the `{investigate}` custom agent."
+    },
+    {
+      "skill": "kiro-spec-requirements",
+      "find": "#### Parallel Research (sub-agent dispatch)\n",
+      "where": "after",
+      "text": "\nSpawn every research sub-agent with the `{investigate}` custom agent.\n"
+    },
+    {
+      "skill": "kiro-spec-design",
+      "find": "#### Parallel Research (sub-agent dispatch)\n",
+      "where": "after",
+      "text": "\nSpawn every research sub-agent with the `{investigate}` custom agent.\n"
+    },
+    {
+      "skill": "kiro-validate-impl",
+      "find": "#### Sub-agent Dispatch (parallel)\n",
+      "where": "after",
+      "text": "\nSpawn every validation sub-agent with the `{review}` custom agent.\n"
+    },
+    {
+      "skill": "kiro-validate-gap",
+      "find": "If multi-agent is enabled, spawn sub-agents for each area above.",
+      "where": "after",
+      "text": " Spawn each with the `{investigate}` custom agent."
+    },
+    {
+      "skill": "kiro-validate-design",
+      "find": "If multi-agent is enabled, spawn sub-agents for each area above.",
+      "where": "after",
+      "text": " Spawn each with the `{investigate}` custom agent."
+    },
+    {
+      "skill": "kiro-steering",
+      "find": "If multi-agent is enabled, spawn sub-agents for each area above.",
+      "where": "after",
+      "text": " Spawn each with the `{investigate}` custom agent."
+    },
+    {
+      "skill": "kiro-steering-custom",
+      "find": "If multi-agent is enabled, spawn sub-agents for each area above.",
+      "where": "after",
+      "text": " Spawn each with the `{investigate}` custom agent."
+    },
+    {
+      "skill": "kiro-spec-tasks",
+      "find": "If multi-agent is enabled, spawn sub-agents for each area above.",
+      "where": "after",
+      "text": " Spawn each with the `{investigate}` custom agent."
+    },
+    {
+      "skill": "kiro-spec-tasks",
+      "find": "spawn one fresh review subagent for this step",
+      "where": "after",
+      "text": " (the `{review}` custom agent)"
+    },
+    {
+      "skill": "kiro-spec-quick",
+      "find": "If multi-agent is available, use a fresh sub-agent.",
+      "where": "after",
+      "text": " Use the `{review}` custom agent."
+    },
+    {
+      "skill": "kiro-spec-quick",
+      "find": "Prefer a fresh review sub-agent when multi-agent is available.",
+      "where": "after",
+      "text": " Use the `{review}` custom agent."
+    }
+  ]
+}

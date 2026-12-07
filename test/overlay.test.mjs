@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { addAgents, applyPatches, PatchError, renderClaudeAgent, renderCodexAgent } from '../lib/overlay.mjs';
+import { DEFAULT_MODELS, ROLE_NAMES } from '../lib/roles.mjs';
+
+const patches = JSON.parse(await readFile(new URL('../patches/skills.json', import.meta.url), 'utf8'));
+const SKILL_ROOT = { claude: '.claude/skills', codex: '.agents/skills' };
+
+// 書き換え表の目印を 1 回ずつ含む SKILL.md を、表から組み立てる（上流の文面には依存しない）
+function fixture(vendor, { dupe = false, skip = null } = {}) {
+  const bodies = new Map();
+  patches[vendor].forEach((p, i) => {
+    if (i === skip) return;
+    const rel = `${SKILL_ROOT[vendor]}/${p.skill}/SKILL.md`;
+    const prev = bodies.get(rel) ?? '# skill\n';
+    bodies.set(rel, `${prev}\n${p.find}\n${dupe ? p.find + '\n' : ''}tail\n`);
+  });
+  return new Map([...bodies].map(([k, v]) => [k, Buffer.from(v)]));
+}
+
+test('Claude の書き換え: 全箇所に役割別の定義名が入る', () => {
+  const files = fixture('claude');
+  applyPatches(files, 'claude', patches.claude);
+  const impl = files.get('.claude/skills/kiro-impl/SKILL.md').toString();
+  assert.match(impl, /subagent_type: cc-sdd-implement/);
+  assert.match(impl, /subagent_type: cc-sdd-review/);
+  assert.match(impl, /subagent_type: cc-sdd-debug/);
+  assert.doesNotMatch(impl, /\{(implement|review|debug)\}/);
+  assert.match(files.get('.claude/skills/kiro-spec-batch/SKILL.md').toString(), /cc-sdd-author/);
+});
+
+test('Codex の書き換え: 下線の定義名が入り、spec-reviewer の固定指定は消える', () => {
+  const files = fixture('codex');
+  applyPatches(files, 'codex', patches.codex);
+  const batch = files.get('.agents/skills/kiro-spec-batch/SKILL.md').toString();
+  assert.match(batch, /`cc_sdd_review` custom agent/);
+  assert.doesNotMatch(batch, /gpt-5\.4|spec-reviewer/);
+});
+
+test('目印が見つからなければ PatchError で止まる', () => {
+  const files = fixture('claude', { skip: 0 });
+  // 0 番目を含む kiro-impl のファイルを作らない → 対象ファイルなし
+  assert.throws(() => applyPatches(files, 'claude', patches.claude), PatchError);
+});
+
+test('目印が 0 回の場合は PatchError', () => {
+  const files = fixture('claude');
+  files.set('.claude/skills/kiro-spec-design/SKILL.md', Buffer.from('何もない'));
+  assert.throws(() => applyPatches(files, 'claude', patches.claude), /0 回見つかりました/);
+});
+
+test('目印が 2 回見つかった場合も PatchError', () => {
+  const files = fixture('claude', { dupe: true });
+  assert.throws(() => applyPatches(files, 'claude', patches.claude), /2 回見つかりました/);
+});
+
+test('子の定義: Claude は frontmatter にモデルと思考量、道具の制限が入る', () => {
+  const md = renderClaudeAgent('review', DEFAULT_MODELS.claude.review);
+  assert.match(md, /^---\nname: cc-sdd-review\n/);
+  assert.match(md, /\nmodel: sonnet\neffort: medium\ntools: Read, Grep, Glob, Bash\n---\n/);
+  const impl = renderClaudeAgent('implement', DEFAULT_MODELS.claude.implement);
+  assert.doesNotMatch(impl, /\ntools:/); // 制限なし
+});
+
+test('子の定義: Codex は name・model・model_reasoning_effort を持つ TOML', () => {
+  const toml = renderCodexAgent('review', DEFAULT_MODELS.codex.review);
+  assert.match(toml, /^name = "cc_sdd_review"\n/);
+  assert.match(toml, /\nmodel = "gpt-6\.2-sol"\nmodel_reasoning_effort = "medium"\n/);
+  assert.match(toml, /developer_instructions = """\n[\s\S]+\n"""\n$/);
+});
+
+test('addAgents: 5 役割ぶんの定義が追加される', () => {
+  const files = new Map();
+  addAgents(files, 'claude', DEFAULT_MODELS.claude);
+  addAgents(files, 'codex', DEFAULT_MODELS.codex);
+  for (const role of ROLE_NAMES) {
+    assert.ok(files.has(`.claude/agents/cc-sdd-${role}.md`));
+    assert.ok(files.has(`.codex/agents/cc_sdd_${role}.toml`));
+  }
+});

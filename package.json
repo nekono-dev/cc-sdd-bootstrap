@@ -1,0 +1,21 @@
+{
+  "name": "cc-sdd-bootstrap",
+  "version": "0.1.0",
+  "description": "cc-sdd を、導入物の git 除外と役割別のサブエージェントモデル指定つきで導入する",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "cc-sdd-bootstrap": "bin/cc-sdd-bootstrap.mjs"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "patches"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.mjs\""
+  }
+}
