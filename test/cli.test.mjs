@@ -50,13 +50,14 @@ test('導入: 配置・除外・設定が揃い、git status に導入物が出�
   assert.match(await readFile(path.join(dir, '.codex/config.toml'), 'utf8'), /network_access = true/);
   assert.match(await readFile(path.join(dir, '.gitignore'), 'utf8'), /^\/\.cc-sdd-bootstrap\/\*$/m);
   const status = execFileSync('git', ['status', '--short', '-uall'], { cwd: dir, encoding: 'utf8' }).trim().split('\n').sort();
-  assert.deepEqual(status, ['?? .cc-sdd-bootstrap/install.mjs', '?? .cc-sdd-bootstrap/settings.json', '?? .claude/settings.json', '?? .codex/hooks.json', '?? .gitignore']);
+  assert.deepEqual(status, ['?? .cc-sdd-bootstrap/install.mjs', '?? .cc-sdd-bootstrap/require-cc-sdd-agent.mjs', '?? .cc-sdd-bootstrap/settings.json', '?? .claude/settings.json', '?? .codex/hooks.json', '?? .gitignore']);
   const config = JSON.parse(await readFile(path.join(dir, '.cc-sdd-bootstrap/settings.json'), 'utf8'));
   assert.deepEqual(config, {
     format: 1,
     ccSdd: { version: '3.1.0', lang: 'ja' },
     agents: ['claude', 'codex'],
     bootstrap: { source: 'github:nekono-dev/cc-sdd-bootstrap', ref: REF },
+    hooks: { agentGuard: true },
   });
   assert.ok(await exists(dir, '.cc-sdd-bootstrap/installed.json'), '導入済みの印を書く');
 });
@@ -153,7 +154,9 @@ test('フック: 既存のフックを残し、SessionStart の先頭へ 1 件�
   await run(['--dir', dir], deps());
   const claude = JSON.parse(await readFile(path.join(dir, '.claude/settings.json'), 'utf8'));
   assert.deepEqual(claude.permissions, { allow: ['Bash(ls)'] });
-  assert.equal(claude.hooks.PreToolUse.length, 1);
+  assert.equal(claude.hooks.PreToolUse.length, 2); // 利用者の 1 件 + 子の起動を止めるフック
+  assert.equal(claude.hooks.PreToolUse[0].matcher, 'Agent|Task');
+  assert.equal(claude.hooks.PreToolUse[1].matcher, 'Bash');
   assert.equal(claude.hooks.SessionStart.length, 2);
   assert.match(claude.hooks.SessionStart[0].hooks[0].command, /\.cc-sdd-bootstrap\/install\.mjs" session-start --tool claude/);
   assert.deepEqual(claude.hooks.SessionStart[1], mine);
@@ -167,4 +170,26 @@ test('フック: 既存の設定が壊れていれば、何も書かずに止ま
   await assert.rejects(run(['--dir', dir], deps()), /JSON として読めません/);
   assert.ok(!(await exists(dir, '.cc-sdd-bootstrap/delegate.mjs')));
   assert.equal(await readFile(path.join(dir, '.claude/settings.json'), 'utf8'), '{ 壊れた');
+});
+
+test('--no-agent-guard: 子の起動を止めるフックとスクリプトを入れない。選択は設定に残り、再導入でも引き継がれる', async () => {
+  const dir = await newRepo();
+  await run(['--dir', dir, '--no-agent-guard'], deps());
+  assert.ok(!(await exists(dir, '.cc-sdd-bootstrap/require-cc-sdd-agent.mjs')));
+  const claude = JSON.parse(await readFile(path.join(dir, '.claude/settings.json'), 'utf8'));
+  assert.equal(claude.hooks.PreToolUse, undefined);
+  assert.ok(claude.hooks.SessionStart); // インストーラのフックは入る
+  await run(['--dir', dir], deps());
+  assert.equal(JSON.parse(await readFile(path.join(dir, '.cc-sdd-bootstrap/settings.json'), 'utf8')).hooks.agentGuard, false);
+  assert.ok(!(await exists(dir, '.cc-sdd-bootstrap/require-cc-sdd-agent.mjs')));
+  await run(['--dir', dir, '--agent-guard'], deps());
+  assert.ok(await exists(dir, '.cc-sdd-bootstrap/require-cc-sdd-agent.mjs'));
+});
+
+test('--no-agent-guard にしても、以前に入れたものは取り除かない', async () => {
+  const dir = await newRepo();
+  await run(['--dir', dir], deps());
+  await run(['--dir', dir, '--no-agent-guard'], deps());
+  assert.ok(await exists(dir, '.cc-sdd-bootstrap/require-cc-sdd-agent.mjs'));
+  assert.ok(JSON.parse(await readFile(path.join(dir, '.claude/settings.json'), 'utf8')).hooks.PreToolUse);
 });
