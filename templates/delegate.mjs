@@ -2,7 +2,9 @@
 // 使い方: node .cc-sdd-bootstrap/delegate.mjs --to claude|codex --model <名前> --effort <値> --instructions <指示のファイル>
 // 終了コード: 0 = 成功（結果は標準出力）／ 3 = 使えない・失敗（呼び出し側は自分でレビューする）
 import { spawnSync } from 'node:child_process';
-import { closeSync, fstatSync, openSync } from 'node:fs';
+import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 
 const UNAVAILABLE = 3;
 const TIMEOUT_MS = 20 * 60 * 1000;
@@ -34,9 +36,10 @@ function parseArgs(argv) {
 }
 
 // 子の CLI の引数。どちらも読み取り専用で動かす。
-function buildCommand({ to, model, effort }) {
+// codex は経過の出力が非常に長い（数万トークン）ため、最後の返答だけをファイルに書かせて、それだけを返す。
+function buildCommand({ to, model, effort }, lastMessageFile) {
   if (to === 'codex') {
-    return ['codex', ['-a', 'never', 'exec', '--sandbox', 'read-only', '--model', model, '--config', `model_reasoning_effort="${effort}"`, '--cd', process.cwd(), '-']];
+    return ['codex', ['-a', 'never', 'exec', '--sandbox', 'read-only', '--model', model, '--config', `model_reasoning_effort="${effort}"`, '--cd', process.cwd(), '--output-last-message', lastMessageFile, '-']];
   }
   return ['claude', ['-p', '--model', model, '--effort', effort, '--tools', 'Read,Grep,Glob,Bash', '--allowedTools', ['Read', 'Grep', 'Glob', ...READ_ONLY_GIT].join(','), '--permission-mode', 'dontAsk']];
 }
@@ -44,7 +47,9 @@ function buildCommand({ to, model, effort }) {
 function main() {
   if (process.env[GUARD_ENV]) fail('委任された子からは、さらに委任しません');
   const args = parseArgs(process.argv.slice(2));
-  const [command, commandArgs] = buildCommand(args);
+  const workDir = mkdtempSync(path.join(tmpdir(), 'cc-sdd-delegate-'));
+  const lastMessageFile = path.join(workDir, 'last-message.txt');
+  const [command, commandArgs] = buildCommand(args, lastMessageFile);
 
   const probe = spawnSync(command, ['--version'], { stdio: 'ignore', timeout: 30_000 });
   if (probe.error || probe.status !== 0) fail(`${command} を実行できません（未導入か、起動に失敗しました）`);
@@ -61,10 +66,20 @@ function main() {
   if (command === 'claude') for (const key of CLAUDE_ENV_TO_DROP) delete env[key];
   process.stderr.write(`delegate: 委任先 ${args.to} / モデル ${args.model} / 推論量 ${args.effort} / 読み取り専用\n`);
   // 指示のファイルを、開いた記述子のまま標準入力にする
-  const r = spawnSync(command, commandArgs, { env, stdio: [fd, 'inherit', 'inherit'], timeout: TIMEOUT_MS });
+  const viaFile = command === 'codex';
+  const r = spawnSync(command, commandArgs, { env, stdio: [fd, viaFile ? 'ignore' : 'inherit', viaFile ? 'pipe' : 'inherit'], timeout: TIMEOUT_MS, encoding: 'utf8' });
   closeSync(fd);
+  let lastMessage = '';
+  if (viaFile) {
+    try { lastMessage = readFileSync(lastMessageFile, 'utf8'); } catch { /* 書かれなかった */ }
+  }
+  rmSync(workDir, { recursive: true, force: true });
   if (r.error) fail(`${command} の実行に失敗しました（${r.error.code ?? r.error.message}）`);
-  if (r.status !== 0) fail(`${command} が失敗しました（終了コード ${r.status}）`);
+  if (r.status !== 0) fail(`${command} が失敗しました（終了コード ${r.status}）${viaFile && r.stderr ? `\n${r.stderr.slice(-800)}` : ''}`);
+  if (viaFile) {
+    if (!lastMessage.trim()) fail(`${command} の返答が空でした`);
+    process.stdout.write(lastMessage.endsWith('\n') ? lastMessage : `${lastMessage}\n`);
+  }
   process.exitCode = 0;
 }
 

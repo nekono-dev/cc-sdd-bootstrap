@@ -134,7 +134,9 @@ network_access = true
 node .cc-sdd-bootstrap/delegate.mjs --to codex --model gpt-6.2-sol --effort medium --instructions <指示のファイル>
 ```
 
-終了コードは、成功が 0、使えない・失敗が 3 です。
+終了コードは、成功が 0、使えない・失敗が 3 です。標準出力には、相手の**最後の返答だけ**を返します（Codex の経過の出力は数万トークンになるため、返しません）。
+
+指示のファイルは、導入先の `.cc-sdd-bootstrap/tmp/`（git 除外・プロジェクトの中）に、毎回新しい名前で書きます。Codex の標準のサンドボックスは、作業ツリーの外へ書き込めないためです。
 
 ## 動作の流れ
 

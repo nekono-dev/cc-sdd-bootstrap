@@ -21,7 +21,11 @@ if (process.argv[2] === '--version') process.exit(0);
 const fs = require('node:fs');
 fs.writeFileSync(${JSON.stringify(path.join(dir, `${name}.args`))}, JSON.stringify(process.argv.slice(2)));
 fs.writeFileSync(${JSON.stringify(path.join(dir, `${name}.stdin`))}, fs.readFileSync(0, 'utf8'));
-console.log('レビュー結果');
+const o = process.argv.indexOf('--output-last-message');
+if (o > 0) {
+  console.log('経過の長い出力（返さないこと）');
+  fs.writeFileSync(process.argv[o + 1], '最後の返答');
+} else console.log('レビュー結果');
 process.exit(${exit});
 `,
     );
@@ -47,7 +51,8 @@ test('codex へ委任: 読み取り専用で起動し、指示を標準入力で
   const ctx = await setup();
   const r = run(ctx, base(ctx, 'codex', 'gpt-6.2-sol'));
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /レビュー結果/);
+  // 経過の出力は返さず、最後の返答だけを返す
+  assert.equal(r.stdout.trim(), '最後の返答');
   const args = JSON.parse(await readFile(path.join(ctx.dir, 'codex.args'), 'utf8'));
   assert.deepEqual(args.slice(0, 5), ['-a', 'never', 'exec', '--sandbox', 'read-only']);
   assert.ok(args.includes('gpt-6.2-sol') && args.includes('model_reasoning_effort="medium"'));
@@ -58,6 +63,7 @@ test('claude へ委任: 書き込み系の道具は許可せず、git の読み�
   const ctx = await setup();
   const r = run(ctx, base(ctx, 'claude', 'sonnet'), { CLAUDECODE: '1' });
   assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /レビュー結果/);
   const args = JSON.parse(await readFile(path.join(ctx.dir, 'claude.args'), 'utf8'));
   assert.ok(args.includes('-p') && args.includes('sonnet'));
   const allowed = args[args.indexOf('--allowedTools') + 1];
