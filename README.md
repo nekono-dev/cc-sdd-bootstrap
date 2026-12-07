@@ -41,6 +41,7 @@ cc-sdd の使い方は本家のとおりです（Claude は `/kiro-spec-init`、
 ├─ .claude/skills/kiro-*/        [除外] スキル（起動指示を書き換え済み）
 ├─ .claude/agents/cc-sdd-*.md    [除外] 役割別の子（Claude）
 ├─ .agents/skills/kiro-*/        [除外] スキル（Codex）
+├─ .cc-sdd-bootstrap/delegate.mjs [除外] レビューを別の提供元へ任せる実行ファイル
 ├─ .codex/agents/cc_sdd_*.toml   [除外] 役割別の子（Codex）
 └─ .kiro/
    ├─ settings/                  [除外] 雛形
@@ -89,17 +90,38 @@ cc-sdd のスキルは、子を「起動せよ」と書くだけで、どのモ�
 **Codex の注意**: プロジェクト内の `.codex/agents/` は、そのプロジェクトを Codex に**信頼**させた後でないと読み込まれません（信頼していないと「Untrusted project-local configuration is disabled」と出ます）。
 初回に Codex が信頼を尋ねたら許可してください。
 
+## レビューは別の提供元に任せる
+
+多角的な観点を求められるレビュー工程は、指揮役（会話を進める側）と**反対の提供元**に任せます。トークンを抑えるだけでなく、別のモデルの目で見ることが目的です。
+
+| 指揮役 | レビューを任せる先 | 使うモデル（役割表の review の行） |
+|---|---|---|
+| Claude Code | Codex（`codex exec`） | `gpt-6.2-sol` / medium |
+| Codex | Claude Code（`claude -p`） | `sonnet` / medium |
+
+- 対象は、`kiro-impl` のタスクごとのレビュー（修正後の再レビューを含む）と、`kiro-spec-batch` の仕様間の整合レビューです。`kiro-spec-tasks`・`kiro-spec-quick` などの軽い確認と、`kiro-validate-impl` の検証は、これまでどおり指揮役と同じ提供元の `review` の子が行います。
+- 任せた先は**読み取り専用**で動きます（Codex は read-only サンドボックス、Claude は `Read・Grep・Glob` と `git diff・log・show・status` だけ）。テスト結果は指揮役が指示に含めます。
+- **相手の CLI が使えないとき**（未導入・未ログイン・失敗・時間切れ）は、再試行せず、**指揮役が自分でレビュー**します（`kiro-review` の手順を指揮役の会話の中で適用し、使えなかったことを 1 行で知らせます）。
+- 任せた先から、さらに別の提供元へ任せることはしません（`CC_SDD_BOOTSTRAP_DELEGATED`）。
+- 実行するコマンドは、導入時に SKILL.md へ書き込まれます。モデル名は `.cc-sdd-bootstrap.json` の `models.<相手の提供元>.review` で変えられます。
+
+```bash
+node .cc-sdd-bootstrap/delegate.mjs --to codex --model gpt-6.2-sol --effort medium --instructions <指示のファイル>
+```
+
+終了コードは、成功が 0、使えない・失敗が 3 です。
+
 ## 動作の流れ
 
 1. 前提検査（git リポジトリのルートか、Codex のモデル名が実在するか）
 2. 空の一時ディレクトリで `cc-sdd@3.1.0` を実行（Claude 用・Codex 用を 1 回ずつ）
-3. SKILL.md の書き換えと、子の定義の追加
+3. SKILL.md の書き換えと、子の定義・委任の実行ファイルの追加
 4. 書き換えの目印が期待回数で見つかるかを検査（見つからなければ**何も配置せず**止まる）
 5. `.gitignore` に不足行を追記 → 配置 → `.cc-sdd-bootstrap.json` を書く
 
 ## 作らないもの
 
-アンインストール、旧導入物の移行、上流で消えた古いファイルの掃除、別提供元への委任の強制。cc-sdd 本体と同じく、再導入で上書きする方式です。
+アンインストール、旧導入物の移行、上流で消えた古いファイルの掃除、委任結果の記録や、委任を仕組みで強制すること（レビュー以外の別提供元への委任も含む）。cc-sdd 本体と同じく、再導入で上書きする方式です。
 
 ## 開発
 

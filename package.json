@@ -10,7 +10,8 @@
   "files": [
     "bin",
     "lib",
-    "patches"
+    "patches",
+    "templates"
   ],
   "engines": {
     "node": ">=22"

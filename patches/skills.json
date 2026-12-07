@@ -1,11 +1,11 @@
 {
-  "_説明": "cc-sdd の SKILL.md は子を起動すると書くだけで、どの定義（＝どのモデル）で起動するかを指定しない。この表は、起動指示の箇所に『役割別の子の定義で起動する』を差し込む唯一の接続点。find が expect 回（既定 1）見つからなければ導入を止める。text 内の {implement} {investigate} {review} {debug} {author} は、Claude では cc-sdd-<役割>、Codex では cc_sdd_<役割> に置き換わる。where は find の直前(before)・直後(after)・置き換え(replace)。",
+  "_説明": "cc-sdd の SKILL.md は子を起動すると書くだけで、どの定義（＝どのモデル）で起動するかを指定しない。この表は、起動指示の箇所に『役割別の子の定義で起動する』を差し込む唯一の接続点。find が expect 回（既定 1）見つからなければ導入を止める。text 内の {implement} {investigate} {review} {debug} {author} は、Claude では cc-sdd-<役割>、Codex では cc_sdd_<役割> に置き換わる。where は find の直前(before)・直後(after)・置き換え(replace)。 {delegate} は、別の提供元へレビューを任せる実行コマンド（.cc-sdd-bootstrap/delegate.mjs。Claude の指揮役は Codex の review の行、Codex の指揮役は Claude の review の行を使う）に置き換わる。",
   "claude": [
     {
       "skill": "kiro-impl",
       "find": "**Delegation scope**: Use native subagents",
       "where": "before",
-      "text": "**Subagent definitions (required)**: Start every subagent in this skill with an explicit `subagent_type` so that the role's model and effort apply: the implementer (including every re-dispatch after review feedback, context requests, and debug retries) with `subagent_type: {implement}`; the reviewer with `subagent_type: {review}`; the debug subagent with `subagent_type: {debug}`. Do not start these roles with the default general-purpose agent.\n\n"
+      "text": "**Subagent definitions (required)**: Start every subagent in this skill with an explicit `subagent_type` so that the role's model and effort apply: the implementer (including every re-dispatch after review feedback, context requests, and debug retries) with `subagent_type: {implement}`; the debug subagent with `subagent_type: {debug}`. Do not start these roles with the default general-purpose agent.\n\n**Cross-vendor review (required)**: Do NOT start the task-local reviewer as a subagent. Run every task-local review (including re-reviews after remediation) on the other provider, not on a sub-agent of this provider: write the review prompt to a file under `~/.cache/cc-sdd-bootstrap-scratch/` (not in the repository), then run `{delegate}` and treat its standard output as the reviewer's report. The other provider runs read-only and cannot be relied on to run tests, so put the test evidence you already have into the prompt. If the command exits non-zero (the other provider's CLI is missing, not signed in, or failed), do not retry and do not start a sub-agent: perform the review yourself in this conversation and tell the user in one line that the cross-vendor review was unavailable. Apply the `kiro-review` protocol yourself when you fall back.\n\n"
     },
     {
       "skill": "kiro-spec-batch",
@@ -17,7 +17,7 @@
       "skill": "kiro-spec-batch",
       "find": "After all waves complete, dispatch a **single subagent** for cross-spec consistency review.",
       "where": "after",
-      "text": " Start the reviewer with `subagent_type: {review}`; fix subagents dispatched afterwards use `subagent_type: {author}`."
+      "text": " **Cross-vendor review (required)**: Run this cross-spec consistency review on the other provider, not on a sub-agent of this provider: write the review prompt to a file under `~/.cache/cc-sdd-bootstrap-scratch/` (not in the repository), then run `{delegate}` and treat its standard output as the reviewer's report. The other provider runs read-only and cannot be relied on to run tests, so put the test evidence you already have into the prompt. If the command exits non-zero (the other provider's CLI is missing, not signed in, or failed), do not retry and do not start a sub-agent: perform the review yourself in this conversation and tell the user in one line that the cross-vendor review was unavailable. Fix subagents dispatched afterwards use `subagent_type: {author}`."
     },
     {
       "skill": "kiro-discovery",
@@ -67,7 +67,7 @@
       "skill": "kiro-impl",
       "find": "**Delegation scope**: Use native subagents",
       "where": "before",
-      "text": "**Subagent definitions (required)**: Spawn every sub-agent in this skill by explicitly naming its custom agent, so that the role's model and reasoning effort apply: the implementer (including every re-spawn after review feedback, context requests, and debug retries) with the `{implement}` custom agent; the reviewer with the `{review}` custom agent; the debug sub-agent with the `{debug}` custom agent. Do not use an unnamed default sub-agent for these roles.\n\n"
+      "text": "**Subagent definitions (required)**: Spawn every sub-agent in this skill by explicitly naming its custom agent, so that the role's model and reasoning effort apply: the implementer (including every re-spawn after review feedback, context requests, and debug retries) with the `{implement}` custom agent; the debug sub-agent with the `{debug}` custom agent. Do not use an unnamed default sub-agent for these roles.\n\n**Cross-vendor review (required)**: Do NOT spawn the task-local reviewer as a sub-agent. Run every task-local review (including re-reviews after remediation) on the other provider, not on a sub-agent of this provider: write the review prompt to a file under `~/.cache/cc-sdd-bootstrap-scratch/` (not in the repository), then run `{delegate}` and treat its standard output as the reviewer's report. The other provider runs read-only and cannot be relied on to run tests, so put the test evidence you already have into the prompt. If the command exits non-zero (the other provider's CLI is missing, not signed in, or failed), do not retry and do not start a sub-agent: perform the review yourself in this conversation and tell the user in one line that the cross-vendor review was unavailable. Apply the `kiro-review` protocol yourself when you fall back.\n\n"
     },
     {
       "skill": "kiro-spec-batch",
@@ -79,7 +79,7 @@
       "skill": "kiro-spec-batch",
       "find": "Use the `spec-reviewer` custom agent if available (configured with `model = \"gpt-5.4\"` and `model_reasoning_effort = \"high\"` in `.codex/agents/spec-reviewer.toml`).",
       "where": "replace",
-      "text": "Use the `{review}` custom agent; fix sub-agents dispatched afterwards use the `{author}` custom agent."
+      "text": "**Cross-vendor review (required)**: Run the cross-spec consistency review on the other provider, not on a sub-agent of this provider: write the review prompt to a file under `~/.cache/cc-sdd-bootstrap-scratch/` (not in the repository), then run `{delegate}` and treat its standard output as the reviewer's report. The other provider runs read-only and cannot be relied on to run tests, so put the test evidence you already have into the prompt. If the command exits non-zero (the other provider's CLI is missing, not signed in, or failed), do not retry and do not start a sub-agent: perform the review yourself in this conversation and tell the user in one line that the cross-vendor review was unavailable. Fix sub-agents dispatched afterwards use the `{author}` custom agent."
     },
     {
       "skill": "kiro-discovery",

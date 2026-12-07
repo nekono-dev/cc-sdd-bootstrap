@@ -24,9 +24,12 @@ test('Claude の書き換え: 全箇所に役割別の定義名が入る', () =>
   applyPatches(files, 'claude', patches.claude);
   const impl = files.get('.claude/skills/kiro-impl/SKILL.md').toString();
   assert.match(impl, /subagent_type: cc-sdd-implement/);
-  assert.match(impl, /subagent_type: cc-sdd-review/);
   assert.match(impl, /subagent_type: cc-sdd-debug/);
-  assert.doesNotMatch(impl, /\{(implement|review|debug)\}/);
+  // レビューは子ではなく、Codex（反対側）への委任。Codex の review の行のモデルが入る
+  assert.doesNotMatch(impl, /subagent_type: cc-sdd-review/);
+  assert.match(impl, /node \.cc-sdd-bootstrap\/delegate\.mjs --to codex --model gpt-6\.2-sol --effort medium --instructions <file>/);
+  assert.match(impl, /perform the review yourself/);
+  assert.doesNotMatch(impl, /\{(implement|review|debug|delegate)\}/);
   assert.match(files.get('.claude/skills/kiro-spec-batch/SKILL.md').toString(), /cc-sdd-author/);
 });
 
@@ -34,8 +37,10 @@ test('Codex の書き換え: 下線の定義名が入り、spec-reviewer の固�
   const files = fixture('codex');
   applyPatches(files, 'codex', patches.codex);
   const batch = files.get('.agents/skills/kiro-spec-batch/SKILL.md').toString();
-  assert.match(batch, /`cc_sdd_review` custom agent/);
-  assert.doesNotMatch(batch, /gpt-5\.4|spec-reviewer/);
+  // Codex が指揮のときは Claude（sonnet / medium）に任せる
+  assert.match(batch, /--to claude --model sonnet --effort medium/);
+  assert.doesNotMatch(batch, /gpt-5\.4|spec-reviewer|\{delegate\}/);
+  assert.match(files.get('.agents/skills/kiro-impl/SKILL.md').toString(), /--to claude --model sonnet/);
 });
 
 test('目印が見つからなければ PatchError で止まる', () => {
@@ -78,4 +83,12 @@ test('addAgents: 5 役割ぶんの定義が追加される', () => {
     assert.ok(files.has(`.claude/agents/cc-sdd-${role}.md`));
     assert.ok(files.has(`.codex/agents/cc_sdd_${role}.toml`));
   }
+});
+
+test('委任のコマンドは設定で上書きしたモデルを使う', () => {
+  const models = structuredClone(DEFAULT_MODELS);
+  models.codex.review = { model: 'gpt-6.2-astra', effort: 'high' };
+  const files = fixture('claude');
+  applyPatches(files, 'claude', patches.claude, models);
+  assert.match(files.get('.claude/skills/kiro-impl/SKILL.md').toString(), /--to codex --model gpt-6\.2-astra --effort high/);
 });

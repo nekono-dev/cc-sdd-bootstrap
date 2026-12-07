@@ -45,6 +45,8 @@ test('導入: 配置・除外・設定が揃い、git status に導入物が出�
   assert.ok(await exists(dir, '.claude/agents/cc-sdd-review.md'));
   assert.ok(await exists(dir, '.codex/agents/cc_sdd_review.toml'));
   assert.ok(!(await exists(dir, '.codex/agents/spec-reviewer.toml')), '上流の spec-reviewer は配置しない');
+  assert.ok(await exists(dir, '.cc-sdd-bootstrap/delegate.mjs'), '委任の実行ファイルを配置する');
+  assert.match(await readFile(path.join(dir, '.gitignore'), 'utf8'), /^\/\.cc-sdd-bootstrap\/$/m);
   const status = execFileSync('git', ['status', '--short'], { cwd: dir, encoding: 'utf8' }).trim().split('\n').sort();
   assert.deepEqual(status, ['?? .cc-sdd-bootstrap.json', '?? .gitignore']);
   const config = JSON.parse(await readFile(path.join(dir, '.cc-sdd-bootstrap.json'), 'utf8'));
