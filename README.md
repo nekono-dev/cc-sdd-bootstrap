@@ -5,6 +5,7 @@
 1. **cc-sdd が置くファイルを git に載せない**（`.gitignore` に除外行を追記する）
 2. **子のエージェント（サブエージェント）を役割別のモデル・思考量で動かす**（Claude Code と Codex の両方）
 3. **1 回のコマンドで上の 2 つ込みの cc-sdd 環境ができる**
+4. **clone した先でも、セッションを開くだけで同じ環境になる**（セッション開始のフックが、導入し直す）
 
 cc-sdd 本体は固定版（3.1.0）を使い、改造はしません。本ツールの側で差分を重ねます。
 
@@ -36,13 +37,16 @@ cc-sdd の使い方は本家のとおりです（Claude は `/kiro-spec-init`、
 ```
 <アプリ>/
 ├─ .gitignore                    [git]  除外行が追記される
-├─ .cc-sdd-bootstrap.json        [git]  共有設定（版・言語・対象・モデルの上書き）
+├─ .cc-sdd-bootstrap/settings.json [git] 共有設定（版・言語・対象・モデルの上書き・取得する本ツールの版）
+├─ .cc-sdd-bootstrap/install.mjs [git]  インストーラ（フックから呼ばれ、導入し直す）
+├─ .claude/settings.json         [git]  セッション開始のフックが差し込まれる（既存の内容は残る）
+├─ .codex/hooks.json             [git]  同上（Codex）
 ├─ CLAUDE.md / AGENTS.md         [除外] cc-sdd の標準文書に置き換え（既存があっても上書き）
 ├─ .claude/skills/kiro-*/        [除外] スキル（起動指示を書き換え済み）
 ├─ .claude/agents/cc-sdd-*.md    [除外] 役割別の子（Claude）
 ├─ .agents/skills/kiro-*/        [除外] スキル（Codex）
-├─ .cc-sdd-bootstrap/            [除外] delegate.mjs（レビューを別の提供元へ任せる実行ファイル）と、
-│                                       tmp/（指示ファイルなど、子の作業用の置き場）
+├─ .cc-sdd-bootstrap/ の残り     [除外] delegate.mjs（レビューを別の提供元へ任せる実行ファイル）、
+│                                       tmp/（指示ファイルなど、子の作業用の置き場）、installed.json（導入済みの印）
 ├─ .codex/agents/cc_sdd_*.toml   [除外] 役割別の子（Codex）
 ├─ .codex/config.toml            [除外] Codex の権限設定（通信を許可。既存は上書き）
 └─ .kiro/
@@ -67,7 +71,7 @@ cc-sdd のスキルは、子を「起動せよ」と書くだけで、どのモ�
 | debug | 失敗の原因調査 | sonnet / medium | gpt-6.2-sol / medium |
 | author | 仕様の作成 | sonnet / high | gpt-6.2-sol / high |
 
-`.cc-sdd-bootstrap.json` の `models` で、一部だけ上書きできます。
+`.cc-sdd-bootstrap/settings.json` の `models` で、一部だけ上書きできます。
 
 ```json
 {
@@ -121,7 +125,7 @@ network_access = true
 指揮役（会話を進める側）は、実装・調査・原因調査・仕様の作成・レビューのすべてを、役割別の子に任せます。指揮役がするのは、利用者との対話、次の手の判断、子への範囲の指示、報告の受け取り、状態ファイル（`tasks.md`・`spec.json`）の更新、コミット、承認の取得だけです。会話が小さく保たれるので、指揮役のトークンを抑えられます。
 
 - この決まりは、各スキルの SKILL.md の冒頭（実行手順の直前）へ「**Conductor (required)**」の段落として差し込まれます。スキルを実行する瞬間に読む位置なので、会話の最初に読む文書より強く効きます。`CLAUDE.md` / `AGENTS.md` は cc-sdd の標準のままで、手を加えません。
-- 守らせるのは文章であり、仕組みとしては強制しません。仕組みで止めたい場合は、フックを手動で登録できます（[docs/hooks.md](docs/hooks.md)。このツールはフックを導入しません）。
+- 守らせるのは文章であり、仕組みとしては強制しません。仕組みで止めたい場合は、フックを手動で登録できます（[docs/hooks.md](docs/hooks.md)。子の起動を止めるフックは、このツールは導入しません。導入するのは、次の節のセッション開始のフックだけです）。
 - レビューは次の節のとおり、反対側の提供元へ任せます。
 
 ## レビューは別の提供元に任せる
@@ -137,7 +141,7 @@ network_access = true
 - 任せた先は**読み取り専用**で動きます（Codex は read-only サンドボックス、Claude は `Read・Grep・Glob` と `git diff・log・show・status` だけ）。テスト結果は指揮役が指示に含めます。
 - **相手の CLI が使えないとき**（未導入・未ログイン・失敗・時間切れ）は、再試行せず、**指揮役が自分でレビュー**（並列の場合は、失敗した観点だけ）します（`kiro-review` の手順を指揮役の会話の中で適用し、使えなかったことを 1 行で知らせます）。
 - 任せた先から、さらに別の提供元へ任せることはしません（`CC_SDD_BOOTSTRAP_DELEGATED`）。
-- 実行するコマンドは、導入時に SKILL.md へ書き込まれます。モデル名は `.cc-sdd-bootstrap.json` の `models.<相手の提供元>.review` で変えられます。
+- 実行するコマンドは、導入時に SKILL.md へ書き込まれます。モデル名は `.cc-sdd-bootstrap/settings.json` の `models.<相手の提供元>.review` で変えられます。
 
 ```bash
 node .cc-sdd-bootstrap/delegate.mjs --to codex --model gpt-6.2-sol --effort medium --instructions <指示のファイル>
@@ -159,10 +163,32 @@ node .cc-sdd-bootstrap/delegate.mjs --to codex --model gpt-6.2-sol --effort medi
 | 最終検証の並列委任 | 確認済み | 確認済み（3 観点） |
 | 相手の CLI が使えないときの代替 | 単体の確認のみ | 未確認 |
 | フックによる強制 | 確認済み | 確認済み（子の起動の拒否まで。docs の完成版スクリプトは擬似入力のみ） |
+| clone 後の、セッション開始での自動導入 | 確認済み（初回で導入・2 回目は何もしない・既存のフックは残る） | 未確認 |
 
 トークン削減の効果は、定性的な見込みだけで、測っていません。
 
 注意点: `kiro-impl` がコミットするのは、実装したファイルと `tasks.md` だけです。`.kiro/specs/<名前>/` の要件・設計などは、cc-sdd の標準どおり、利用者が別にコミットします。
+
+## clone した先でも、セッション開始で導入される
+
+導入物の大半は git に載らないため、別のマシンで clone した直後は、スキルも子の定義もありません。本ツールは、その起点として、導入先に次の 3 つを置いてコミットします。
+
+- `.cc-sdd-bootstrap/settings.json`: 設定。`bootstrap.source` と `bootstrap.ref` に、取得する本ツールの場所と**版（コミット）**を固定して書く。
+- `.cc-sdd-bootstrap/install.mjs`: インストーラ（依存なしの Node スクリプト）。
+- セッション開始のフック（`.claude/settings.json` / `.codex/hooks.json`）: 開始時にインストーラを呼ぶ。
+
+流れ:
+
+1. セッションを開くと、フックが `install.mjs` を呼ぶ。
+2. 導入済み（設定が変わっておらず、スキルもある）なら、**何もしない**（通信もしない）。
+3. 未導入・設定の変更・導入物の欠けがあれば、`npx github:nekono-dev/cc-sdd-bootstrap#<固定した版>` で導入し直す。
+4. 導入できたら、「いったん開き直してください」と知らせる。**そのセッションでは、まだ `/kiro-*` は使えません**（スキルは開始時に読み込まれるため。実機で確認済み）。開き直した次のセッションから使えます。
+
+- フックの差し込みは機械的に行います。既存のフックは消さず、`SessionStart` の**先頭**（最初に実行される位置）へ 1 件を入れます。再導入しても増えません。既存の設定ファイルが JSON として壊れていれば、何も書かずに止まります。
+- 版は、導入を実行した本ツールの版が自動で書かれます。更新するには、新しい版で `npx github:nekono-dev/cc-sdd-bootstrap` を実行し直し、変わった `settings.json` をコミットします。意図しない更新で、実行されるコードが変わることはありません。
+- インストーラは、どんな失敗でも終了コード 0 で終わり、セッションを止めません（失敗は知らせるだけです）。複数のセッションが同時に始まっても、導入は 1 回です。
+- Codex は、**プロジェクトの信頼と、フックの承認**（対話画面で許可）が必要です。本ツールは、どちらも書き込みません。`SessionStart` の先頭へ差し込むため、既存のフックの位置が 1 つずれ、承認の確認が再度出ることがあります。
+- 取得には通信が必要です（`npx` と GitHub）。
 
 ## 動作の流れ
 
@@ -170,15 +196,15 @@ node .cc-sdd-bootstrap/delegate.mjs --to codex --model gpt-6.2-sol --effort medi
 2. 空の一時ディレクトリで `cc-sdd@3.1.0` を実行（Claude 用・Codex 用を 1 回ずつ）
 3. SKILL.md の書き換えと、子の定義・委任の実行ファイルの追加
 4. 書き換えの目印が期待回数で見つかるかを検査（見つからなければ**何も配置せず**止まる）
-5. `.gitignore` に不足行を追記 → 配置 → `.cc-sdd-bootstrap.json` を書く
+5. `.gitignore` に不足行を追記 → 配置 → フックを差し込む → `.cc-sdd-bootstrap/settings.json` と導入済みの印を書く
 
 ## 関連ドキュメント
 
-- [docs/hooks.md](docs/hooks.md) — 子の起動を仕組みで強制するフックの登録方法（任意・手動）
+- [docs/hooks.md](docs/hooks.md) — 子の起動を仕組みで強制するフックの登録方法（任意・手動。セッション開始のフックとは別）
 
 ## 作らないもの
 
-アンインストール、旧導入物の移行、上流で消えた古いファイルの掃除、委任結果の記録、フックの導入（登録方法は docs/hooks.md に書くだけ）。cc-sdd 本体と同じく、再導入で上書きする方式です。
+アンインストール、上流で消えた古いファイルの掃除、委任結果の記録、子の起動を止めるフックの導入（登録方法は docs/hooks.md に書くだけ。導入するのは、セッション開始のフックだけ）。cc-sdd 本体と同じく、再導入で上書きする方式です。
 
 ## 開発
 
