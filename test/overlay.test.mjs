@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { addAgents, applyPatches, PatchError, renderClaudeAgent, renderCodexAgent } from '../lib/overlay.mjs';
+import { addAgents, addCodexConfig, applyPatches, PatchError, renderClaudeAgent, renderCodexAgent } from '../lib/overlay.mjs';
 import { DEFAULT_MODELS, ROLE_NAMES } from '../lib/roles.mjs';
 
 const patches = JSON.parse(await readFile(new URL('../patches/skills.json', import.meta.url), 'utf8'));
@@ -109,4 +109,13 @@ test('各スキルの冒頭に指揮役の段落が入り、Codex は見出し�
   assert.match(codex.get('.agents/skills/kiro-discovery/SKILL.md').toString(), /`cc_sdd_investigate` custom agent/);
   // 設計の検証はレビューなので、別の提供元へ任せる
   assert.match(codex.get('.agents/skills/kiro-validate-design/SKILL.md').toString(), /--to claude --model sonnet/);
+});
+
+test('Codex の権限設定: 通信は許し、書き込みは作業ツリーに限る', () => {
+  const files = new Map();
+  addCodexConfig(files);
+  const text = files.get('.codex/config.toml').toString();
+  assert.match(text, /^sandbox_mode = "workspace-write"$/m);
+  assert.match(text, /^\[sandbox_workspace_write\]\nnetwork_access = true$/m);
+  assert.doesNotMatch(text, /danger-full-access|writable_roots/);
 });

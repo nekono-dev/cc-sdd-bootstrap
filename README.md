@@ -43,6 +43,7 @@ cc-sdd の使い方は本家のとおりです（Claude は `/kiro-spec-init`、
 ├─ .agents/skills/kiro-*/        [除外] スキル（Codex）
 ├─ .cc-sdd-bootstrap/delegate.mjs [除外] レビューを別の提供元へ任せる実行ファイル
 ├─ .codex/agents/cc_sdd_*.toml   [除外] 役割別の子（Codex）
+├─ .codex/config.toml            [除外] Codex の権限設定（通信を許可。既存は上書き）
 └─ .kiro/
    ├─ settings/                  [除外] 雛形
    ├─ steering/                  [git]  利用中に作られる
@@ -86,6 +87,22 @@ cc-sdd のスキルは、子を「起動せよ」と書くだけで、どのモ�
 |---|---|---|
 | 定義 | `.claude/agents/cc-sdd-<役割>.md` | `.codex/agents/cc_sdd_<役割>.toml`（識別は `name` フィールド） |
 | 起動の指定 | `subagent_type` で名指し（仕組みとして強制） | 指示文で名前を挙げて頼む（モデルが従う前提） |
+
+### Codex の権限設定（`.codex/config.toml`）
+
+Codex を使う設定では、導入のたびに `.codex/config.toml` を次の内容で**上書き**します（既存の内容は残りません）。
+
+```toml
+sandbox_mode = "workspace-write"
+
+[sandbox_workspace_write]
+network_access = true
+```
+
+- **通信の許可が必要な理由**: Codex が指揮役のとき、レビューを `claude -p` に任せます。Codex の標準のサンドボックスは通信を許さないため、許可がないと `claude -p` が応答せずに止まります（実機で確認済み。許可すると数秒で成功します）。
+- 書き込みは、作業ツリーの中に限ったままです（`workspace-write`）。`danger-full-access` にはしません。
+- Codex は、**プロジェクトを信頼するまで**、プロジェクトの設定（この設定と `.codex/agents/`）を読み込みません。信頼するのは利用者です（本ツールは承認を書き込みません）。信頼するまでは、通信は許されず、レビューの委任は失敗し、指揮役が自分でレビューします。
+- チームで共有しない設定のため、`.gitignore` で除外します。利用者自身の `.codex/config.toml` は、この導入で置き換わります。残したい設定は、`~/.codex/config.toml` 側に置いてください。
 
 **Codex の注意**: プロジェクト内の `.codex/agents/` は、そのプロジェクトを Codex に**信頼**させた後でないと読み込まれません（信頼していないと「Untrusted project-local configuration is disabled」と出ます）。
 初回に Codex が信頼を尋ねたら許可してください。
