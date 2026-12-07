@@ -90,7 +90,10 @@ cc-sdd のスキルは、子を「起動せよ」と書くだけで、どのモ�
 
 ### 子の指示文の言語
 
-子の定義（`cc-sdd-*.md` / `cc_sdd_*.toml`）の説明と指示文は英語です。cc-sdd の `CLAUDE.md` / `AGENTS.md` にある「Think in English, generate responses in Japanese.」に合わせ、子の内部の思考は英語、利用者向けの出力の言語は文書の指定に従います。
+エージェント（モデル）が読む文は英語です。cc-sdd の `CLAUDE.md` / `AGENTS.md` にある「Think in English, generate responses in Japanese.」に合わせ、内部の思考は英語、利用者向けの出力だけ日本語にするためです。
+
+- 英語にしているもの: 子の定義（`cc-sdd-*.md` / `cc_sdd_*.toml`）、SKILL.md へ差し込む文、`delegate.mjs`・`install.mjs`・`require-cc-sdd-agent.mjs` の出力（標準出力・標準エラー出力）、別の提供元へ渡すレビューの指示（SKILL.md が「英語で書く」と指示する）。
+- 日本語のままのもの: 導入コマンド（`npx ...`）が利用者へ直接出す文と、この README。
 
 ### 子の作業場所
 
@@ -127,8 +130,24 @@ network_access = true
 指揮役（会話を進める側）は、実装・調査・原因調査・仕様の作成・レビューのすべてを、役割別の子に任せます。指揮役がするのは、利用者との対話、次の手の判断、子への範囲の指示、報告の受け取り、状態ファイル（`tasks.md`・`spec.json`）の更新、コミット、承認の取得だけです。会話が小さく保たれるので、指揮役のトークンを抑えられます。
 
 - この決まりは、各スキルの SKILL.md の冒頭（実行手順の直前）へ「**Conductor (required)**」の段落として差し込まれます。スキルを実行する瞬間に読む位置なので、会話の最初に読む文書より強く効きます。`CLAUDE.md` / `AGENTS.md` は cc-sdd の標準のままで、手を加えません。
-- 守らせるのは文章であり、仕組みとしては強制しません。役割別の定義以外の子の起動は、導入時に登録するフックが仕組みとして止めます（既定でオン。[docs/hooks.md](docs/hooks.md)）。指揮役が自分で作業することまでは、止めません。
+- 守らせるのは文章であり、仕組みとしては強制しません。役割別の定義以外の子の起動は、導入時に登録するフックが仕組みとして止めます（既定でオン。次の節）。指揮役が自分で作業することまでは、止めません。
 - レビューは次の節のとおり、反対側の提供元へ任せます。
+
+## 子の起動を止めるフック
+
+導入時に、役割別の定義（Claude は `cc-sdd-<役割>`、Codex は `cc_sdd_<役割>`）**以外の子の起動を拒否する**フックを登録します（既定でオン）。SKILL.md の文章だけだと、指揮役が別の子を起動する余地が残るため、仕組みとして止めます。
+
+- 置き場: スクリプト `.cc-sdd-bootstrap/require-cc-sdd-agent.mjs`（Claude・Codex 共通）をコミット対象として置き、`.claude/settings.json`（matcher は `Agent|Task`）と `.codex/hooks.json` の `PreToolUse` の先頭へ差し込みます。既存のフックは消えず、再導入しても増えません。
+- 動作: Claude は `Agent` / `Task` ツールの `subagent_type`、Codex はツール名に `spawn_agent` を含む呼び出しの `agent_type` を見て、役割（`implement / investigate / review / debug / author`）の定義でなければ、終了コード 2 で拒否します。理由は指揮役へ返ります。入力が読めないなど、フック自身の不具合では通します。
+- **利用者自身の子や、組み込みの子（`Explore` など）も拒否されます。** 使いたいものは、`.cc-sdd-bootstrap/settings.json` の `hooks.allowAgents` に足してください（スクリプトが実行のたびに読むので、再導入は不要です）。
+
+```json
+{ "hooks": { "agentGuard": true, "allowAgents": ["Explore", "my-agent"] } }
+```
+
+- 入れたくないときは `--no-agent-guard` で導入します（選択は `hooks.agentGuard` に残ります）。これは**新しく入れないだけ**で、以前に入れたものは取り除きません。外すには、`.claude/settings.json` と `.codex/hooks.json` の `require-cc-sdd-agent.mjs` を呼ぶ項目と、スクリプトを手作業で消します。
+- Codex は、プロジェクトの信頼と、フックの承認（対話画面で許可）が要ります。`codex exec` は、未承認のフックを黙って飛ばします。本ツールは承認を書き込みません。
+- Codex の実機での仕様: 子の起動のツール名は `collaborationspawn_agent`、種類は `tool_input.agent_type`。起動への指示文は暗号化されていてフックでは読めません。待ち受け（`wait_agent`）や子の中のツール（`Bash` など）も同じフックを通るため、スクリプトは子の起動だけを対象にします。
 
 ## レビューは別の提供元に任せる
 
@@ -164,7 +183,7 @@ node .cc-sdd-bootstrap/delegate.mjs --to codex --model gpt-6.2-sol --effort medi
 | 反対側へのレビュー委任 | 確認済み（Codex。差し戻しも確認） | 確認済み（Claude。全件の終了コードが 0） |
 | 最終検証の並列委任 | 確認済み | 確認済み（3 観点） |
 | 相手の CLI が使えないときの代替 | 単体の確認のみ | 未確認 |
-| フックによる強制 | 確認済み | 確認済み（子の起動の拒否まで。現在の共通スクリプトは擬似入力のみ） |
+| フックによる強制 | 確認済み | 確認済み（`worker` の起動は拒否、`cc_sdd_investigate` は通過） |
 | clone 後の、セッション開始での自動導入 | 確認済み（初回で導入・2 回目は何もしない・既存のフックは残る） | 確認済み（初回の導入と知らせ。2 回目は未確認） |
 
 トークン削減の効果は、定性的な見込みだけで、測っていません。
@@ -199,10 +218,6 @@ node .cc-sdd-bootstrap/delegate.mjs --to codex --model gpt-6.2-sol --effort medi
 3. SKILL.md の書き換えと、子の定義・委任の実行ファイルの追加
 4. 書き換えの目印が期待回数で見つかるかを検査（見つからなければ**何も配置せず**止まる）
 5. `.gitignore` に不足行を追記 → 配置 → フックを差し込む → `.cc-sdd-bootstrap/settings.json` と導入済みの印を書く
-
-## 関連ドキュメント
-
-- [docs/hooks.md](docs/hooks.md) — 子の起動を止めるフックの内容と設定（例外の足し方・外し方）
 
 ## 作らないもの
 

@@ -40,6 +40,6 @@ try {
 if (allowed.test(type) || extra.includes(type)) process.exit(0);
 
 process.stderr.write(
-  `子は cc-sdd-bootstrap の役割別の定義で起動してください（${allowed.source.replace(/^\^|\$$/g, '').replace('(' + ROLES + ')', '<役割>')}。役割: ${ROLES.replaceAll('|', ' / ')}）。指定された値: ${JSON.stringify(type)}\n`,
+  `Blocked: start children only with the cc-sdd-bootstrap role definitions (${allowed.source.replace(/^\^|\$$/g, '').replace('(' + ROLES + ')', '<role>')}; roles: ${ROLES.replaceAll('|', ' / ')}). Requested type: ${JSON.stringify(type)}. Retry with a role definition, or report the block and stop.\n`,
 );
 process.exit(2);

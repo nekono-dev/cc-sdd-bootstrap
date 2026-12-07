@@ -42,7 +42,7 @@ test('未導入: 固定の版で npx を実行し、開き直しを促す JSON �
   assert.equal(r.status, 0);
   assert.equal((await npxLog(env.root)).trim(), `--yes github:x/y#${REF.slice(0, 12)}`);
   const out = JSON.parse(r.stdout);
-  assert.match(out.systemMessage, /開き直して/);
+  assert.match(out.systemMessage, /quit and reopen/);
   assert.equal(out.hookSpecificOutput.hookEventName, 'SessionStart');
 });
 
@@ -76,7 +76,7 @@ test('npx が失敗しても終了コードは 0。失敗を知らせる', async
   const env = await setup({ settings: SETTINGS, skills: false, npxExit: 1 });
   const r = run(env);
   assert.equal(r.status, 0);
-  assert.match(JSON.parse(r.stdout).systemMessage, /導入に失敗/);
+  assert.match(JSON.parse(r.stdout).systemMessage, /installation failed/);
 });
 
 test('設定が無い（導入先ではない）・設定が壊れている: セッションを止めない', async () => {
@@ -86,5 +86,5 @@ test('設定が無い（導入先ではない）・設定が壊れている: セ
   await writeFile(path.join(broken.root, '.cc-sdd-bootstrap/settings.json'), '{壊れ');
   const r = run(broken);
   assert.equal(r.status, 0);
-  assert.match(JSON.parse(r.stdout).systemMessage, /失敗しました/);
+  assert.match(JSON.parse(r.stdout).systemMessage, /installer failed/);
 });

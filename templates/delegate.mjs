@@ -24,14 +24,14 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 2) {
     const name = argv[i];
     const value = argv[i + 1];
-    if (!['--to', '--model', '--effort', '--instructions'].includes(name)) fail(`不明な引数です: ${name}`);
-    if (value === undefined || value.startsWith('--')) fail(`${name} の値がありません`);
+    if (!['--to', '--model', '--effort', '--instructions'].includes(name)) fail(`unknown argument: ${name}`);
+    if (value === undefined || value.startsWith('--')) fail(`${name} needs a value`);
     out[name.slice(2)] = value;
   }
-  for (const key of ['to', 'model', 'effort', 'instructions']) if (!out[key]) fail(`--${key} が必要です`);
-  if (!['claude', 'codex'].includes(out.to)) fail('--to は claude か codex を指定してください');
-  if (!/^[A-Za-z0-9][A-Za-z0-9._\-[\]]*$/.test(out.model)) fail(`モデル名が不正です: ${out.model}`);
-  if (!/^[a-z]+$/.test(out.effort)) fail(`推論量が不正です: ${out.effort}`);
+  for (const key of ['to', 'model', 'effort', 'instructions']) if (!out[key]) fail(`--${key} is required`);
+  if (!['claude', 'codex'].includes(out.to)) fail('--to must be claude or codex');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._\-[\]]*$/.test(out.model)) fail(`invalid model name: ${out.model}`);
+  if (!/^[a-z]+$/.test(out.effort)) fail(`invalid effort: ${out.effort}`);
   return out;
 }
 
@@ -45,26 +45,26 @@ function buildCommand({ to, model, effort }, lastMessageFile) {
 }
 
 function main() {
-  if (process.env[GUARD_ENV]) fail('委任された子からは、さらに委任しません');
+  if (process.env[GUARD_ENV]) fail('a delegated child must not delegate again');
   const args = parseArgs(process.argv.slice(2));
   const workDir = mkdtempSync(path.join(tmpdir(), 'cc-sdd-delegate-'));
   const lastMessageFile = path.join(workDir, 'last-message.txt');
   const [command, commandArgs] = buildCommand(args, lastMessageFile);
 
   const probe = spawnSync(command, ['--version'], { stdio: 'ignore', timeout: 30_000 });
-  if (probe.error || probe.status !== 0) fail(`${command} を実行できません（未導入か、起動に失敗しました）`);
+  if (probe.error || probe.status !== 0) fail(`cannot run ${command} (not installed, or failed to start)`);
 
   let fd;
   try {
     fd = openSync(args.instructions, 'r');
-    if (!fstatSync(fd).isFile()) fail(`指示のファイルが通常のファイルではありません: ${args.instructions}`);
+    if (!fstatSync(fd).isFile()) fail(`the instructions path is not a regular file: ${args.instructions}`);
   } catch (e) {
-    fail(`指示のファイルを読めません: ${args.instructions}（${e.code ?? e.message}）`);
+    fail(`cannot read the instructions file: ${args.instructions} (${e.code ?? e.message})`);
   }
 
   const env = { ...process.env, [GUARD_ENV]: '1' };
   if (command === 'claude') for (const key of CLAUDE_ENV_TO_DROP) delete env[key];
-  process.stderr.write(`delegate: 委任先 ${args.to} / モデル ${args.model} / 推論量 ${args.effort} / 読み取り専用\n`);
+  process.stderr.write(`delegate: to ${args.to} / model ${args.model} / effort ${args.effort} / read-only\n`);
   // 指示のファイルを、開いた記述子のまま標準入力にする
   const viaFile = command === 'codex';
   const r = spawnSync(command, commandArgs, { env, stdio: [fd, viaFile ? 'ignore' : 'inherit', viaFile ? 'pipe' : 'inherit'], timeout: TIMEOUT_MS, encoding: 'utf8' });
@@ -74,10 +74,10 @@ function main() {
     try { lastMessage = readFileSync(lastMessageFile, 'utf8'); } catch { /* 書かれなかった */ }
   }
   rmSync(workDir, { recursive: true, force: true });
-  if (r.error) fail(`${command} の実行に失敗しました（${r.error.code ?? r.error.message}）`);
-  if (r.status !== 0) fail(`${command} が失敗しました（終了コード ${r.status}）${viaFile && r.stderr ? `\n${r.stderr.slice(-800)}` : ''}`);
+  if (r.error) fail(`${command} failed to run (${r.error.code ?? r.error.message})`);
+  if (r.status !== 0) fail(`${command} failed (exit code ${r.status})${viaFile && r.stderr ? `\n${r.stderr.slice(-800)}` : ''}`);
   if (viaFile) {
-    if (!lastMessage.trim()) fail(`${command} の返答が空でした`);
+    if (!lastMessage.trim()) fail(`${command} returned an empty reply`);
     process.stdout.write(lastMessage.endsWith('\n') ? lastMessage : `${lastMessage}\n`);
   }
   process.exitCode = 0;

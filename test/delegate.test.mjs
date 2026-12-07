@@ -75,21 +75,21 @@ test('相手の CLI が無ければ終了コード 3 で止まる（呼び出し
   const ctx = await setup({ only: ['claude'] });
   const r = run(ctx, base(ctx, 'codex'));
   assert.equal(r.status, 3);
-  assert.match(r.stderr, /codex を実行できません/);
+  assert.match(r.stderr, /cannot run codex/);
 });
 
 test('相手の CLI が失敗したら終了コード 3', async () => {
   const ctx = await setup({ exit: 1 });
   const r = run(ctx, base(ctx, 'codex'));
   assert.equal(r.status, 3);
-  assert.match(r.stderr, /終了コード 1/);
+  assert.match(r.stderr, /exit code 1/);
 });
 
 test('委任された子からの再委任は拒否する', async () => {
   const ctx = await setup();
   const r = run(ctx, base(ctx, 'codex'), { CC_SDD_BOOTSTRAP_DELEGATED: '1' });
   assert.equal(r.status, 3);
-  assert.match(r.stderr, /さらに委任しません/);
+  assert.match(r.stderr, /must not delegate again/);
 });
 
 test('引数の誤りと指示のファイルが無い場合は終了コード 3', async () => {
