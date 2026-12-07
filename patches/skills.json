@@ -1,0 +1,313 @@
+{
+  "_説明": "cc-sdd の SKILL.md は子を起動すると書くだけで、どの定義（＝どのモデル）で起動するかを指定しない。この表は、起動指示の箇所に『役割別の子の定義で起動する』を差し込む唯一の接続点。find が expect 回（既定 1）見つからなければ導入を止める。text 内の {implement} {investigate} {review} {debug} {author} は、Claude では cc-sdd-<役割>、Codex では cc_sdd_<役割> に置き換わる。where は find の直前(before)・直後(after)・置き換え(replace)。 {delegate} は、別の提供元へレビューを任せる実行コマンド（.cc-sdd-bootstrap/delegate.mjs。Claude の指揮役は Codex の review の行、Codex の指揮役は Claude の review の行を使う）に置き換わる。 find が \"## Execution Steps\\n\" の項目は、各スキルの冒頭に『指揮役は指揮に徹し、主作業を子（またはレビューは別の提供元）に任せる』の段落を差し込む。 Codex のスキルは見出しが異なるものがあり、その場合は各スキルの最初の見出しの直前に差し込む。",
+  "claude": [
+    {
+      "skill": "kiro-impl",
+      "find": "**Delegation scope**: Use native subagents",
+      "where": "before",
+      "text": "**Subagent definitions (required)**: Start every subagent in this skill with an explicit `subagent_type` so that the role's model and effort apply: the implementer (including every re-dispatch after review feedback, context requests, and debug retries) with `subagent_type: {implement}`; the debug subagent with `subagent_type: {debug}`. Do not start these roles with the default general-purpose agent.\n\n**Cross-vendor review (required)**: Do NOT start the task-local reviewer as a subagent. Run every task-local review (including re-reviews after remediation) on the other provider, not on a sub-agent of this provider: write the review prompt (in English) to a file under `.cc-sdd-bootstrap/tmp/` (create it with `mkdir -p`; it is git-ignored and stays inside the project), using a new file name each time so that no stale file from an earlier review is reused, then run `{delegate}` and treat its standard output as the reviewer's report. The other provider runs read-only and cannot be relied on to run tests, so put the test evidence you already have into the prompt. If the command exits non-zero (the other provider's CLI is missing, not signed in, or failed), do not retry and do not start a sub-agent: perform the review yourself in this conversation and tell the user in one line that the cross-vendor review was unavailable. Apply the `kiro-review` protocol yourself when you fall back.\n\n"
+    },
+    {
+      "skill": "kiro-spec-batch",
+      "find": "For each wave, dispatch all features in the wave as **parallel subagents** via the Agent tool.",
+      "where": "after",
+      "text": " Start each of these subagents with `subagent_type: {author}`."
+    },
+    {
+      "skill": "kiro-spec-batch",
+      "find": "After all waves complete, dispatch a **single subagent** for cross-spec consistency review.",
+      "where": "after",
+      "text": " **Cross-vendor review (required)**: Run this cross-spec consistency review on the other provider, not on a sub-agent of this provider: write the review prompt (in English) to a file under `.cc-sdd-bootstrap/tmp/` (create it with `mkdir -p`; it is git-ignored and stays inside the project), using a new file name each time so that no stale file from an earlier review is reused, then run `{delegate}` and treat its standard output as the reviewer's report. The other provider runs read-only and cannot be relied on to run tests, so put the test evidence you already have into the prompt. If the command exits non-zero (the other provider's CLI is missing, not signed in, or failed), do not retry and do not start a sub-agent: perform the review yourself in this conversation and tell the user in one line that the cross-vendor review was unavailable. Fix subagents dispatched afterwards use `subagent_type: {author}`."
+    },
+    {
+      "skill": "kiro-discovery",
+      "find": "**Delegate to subagent via Agent tool** (keeps exploration out of main context):",
+      "where": "after",
+      "text": " Start every subagent dispatched in this skill (exploration, technical research, viability check) with `subagent_type: {investigate}`."
+    },
+    {
+      "skill": "kiro-spec-requirements",
+      "find": "**Delegate to subagent via Agent tool** (keeps exploration out of main context):",
+      "where": "after",
+      "text": " Start every research subagent with `subagent_type: {investigate}`."
+    },
+    {
+      "skill": "kiro-spec-design",
+      "find": "#### Parallel Research (subagent dispatch)\n",
+      "where": "after",
+      "text": "\nStart every research subagent with `subagent_type: {investigate}`.\n"
+    },
+    {
+      "skill": "kiro-validate-impl",
+      "find": "#### Subagent Dispatch (parallel)\n",
+      "where": "after",
+      "text": "\n**Cross-vendor validation (required)**: Run the independent validation dimensions that only need reading (requirements coverage, design alignment, cross-task integration, and any other read-only dimension you choose) on the other provider, in parallel: write one prompt file (in English) per dimension under `.cc-sdd-bootstrap/tmp/` (create it with `mkdir -p`; it is git-ignored and stays inside the project), using a new file name each time so that no stale file from an earlier review is reused, then start all of them at the same time with one shell command that launches each `{delegate}` in the background (`&`) with its own output file, followed by `wait` (at most 4 at once), and read each dimension's report from its output file. Keep running the test suite yourself, in the main context or in a sub-agent started with `subagent_type: {review}`. If a delegated command exits non-zero (the other provider's CLI is missing, not signed in, or failed), do not retry: perform that dimension yourself in this conversation and tell the user in one line that the cross-vendor validation was unavailable for it. Do not start the delegated dimensions as sub-agents.\n"
+    },
+    {
+      "skill": "kiro-spec-tasks",
+      "find": "spawn one fresh review subagent for this step",
+      "where": "after",
+      "text": " (with `subagent_type: {review}`)"
+    },
+    {
+      "skill": "kiro-spec-quick",
+      "find": "If the host supports fresh subagents, use one.",
+      "where": "after",
+      "text": " Start it with `subagent_type: {review}`."
+    },
+    {
+      "skill": "kiro-spec-quick",
+      "find": "Prefer a fresh review subagent when the host supports it.",
+      "where": "after",
+      "text": " Start it with `subagent_type: {review}`."
+    },
+    {
+      "skill": "kiro-discovery",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand the research and option analysis (reading the codebase, comparing approaches) to a sub-agent started with `subagent_type: {investigate}`, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-spec-init",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand creating the spec directory and its initial files to a sub-agent started with `subagent_type: {author}`, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-spec-requirements",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand drafting the requirements document to a sub-agent started with `subagent_type: {author}`, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-spec-design",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand the technical research and drafting the design document to a sub-agent started with `subagent_type: {author}`, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-spec-tasks",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand drafting the task plan to a sub-agent started with `subagent_type: {author}`, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-spec-quick",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand each phase it generates (requirements, design, tasks) to a sub-agent started with `subagent_type: {author}`, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-spec-status",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand reading the spec files and building the status report to a sub-agent started with `subagent_type: {investigate}`, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-steering",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand reading the project and writing the steering documents to a sub-agent started with `subagent_type: {author}`, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-steering-custom",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand writing the custom steering document to a sub-agent started with `subagent_type: {author}`, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-validate-gap",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand analyzing the gap between requirements and the existing code to a sub-agent started with `subagent_type: {investigate}`, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-validate-design",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand the design review to the other provider: write the review prompt (in English) to a file under `.cc-sdd-bootstrap/tmp/` (create it with `mkdir -p`; it is git-ignored and stays inside the project), using a new file name each time so that no stale file from an earlier review is reused, run `{delegate}`, and use its standard output as the review, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If that command exits non-zero, do the review yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-impl",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand the TDD implementation work, even in manual mode (do not implement in your own context) to a sub-agent started with `subagent_type: {implement}`, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-validate-impl",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand running the test suite and the other validation work you do not delegate to a sub-agent started with `subagent_type: {review}`, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    }
+  ],
+  "codex": [
+    {
+      "skill": "kiro-impl",
+      "find": "**Delegation scope**: Use native subagents",
+      "where": "before",
+      "text": "**Subagent definitions (required)**: Spawn every sub-agent in this skill by explicitly naming its custom agent, so that the role's model and reasoning effort apply: the implementer (including every re-spawn after review feedback, context requests, and debug retries) with the `{implement}` custom agent; the debug sub-agent with the `{debug}` custom agent. Do not use an unnamed default sub-agent for these roles.\n\n**Cross-vendor review (required)**: Do NOT spawn the task-local reviewer as a sub-agent. Run every task-local review (including re-reviews after remediation) on the other provider, not on a sub-agent of this provider: write the review prompt (in English) to a file under `.cc-sdd-bootstrap/tmp/` (create it with `mkdir -p`; it is git-ignored and stays inside the project), using a new file name each time so that no stale file from an earlier review is reused, then run `{delegate}` and treat its standard output as the reviewer's report. The other provider runs read-only and cannot be relied on to run tests, so put the test evidence you already have into the prompt. If the command exits non-zero (the other provider's CLI is missing, not signed in, or failed), do not retry and do not start a sub-agent: perform the review yourself in this conversation and tell the user in one line that the cross-vendor review was unavailable. Apply the `kiro-review` protocol yourself when you fall back.\n\n"
+    },
+    {
+      "skill": "kiro-spec-batch",
+      "find": "For each wave, dispatch all features in the wave as **parallel sub-agents**.",
+      "where": "after",
+      "text": " Spawn each of these sub-agents with the `{author}` custom agent."
+    },
+    {
+      "skill": "kiro-spec-batch",
+      "find": "Use the `spec-reviewer` custom agent if available (configured with `model = \"gpt-5.4\"` and `model_reasoning_effort = \"high\"` in `.codex/agents/spec-reviewer.toml`).",
+      "where": "replace",
+      "text": "**Cross-vendor review (required)**: Run the cross-spec consistency review on the other provider, not on a sub-agent of this provider: write the review prompt (in English) to a file under `.cc-sdd-bootstrap/tmp/` (create it with `mkdir -p`; it is git-ignored and stays inside the project), using a new file name each time so that no stale file from an earlier review is reused, then run `{delegate}` and treat its standard output as the reviewer's report. The other provider runs read-only and cannot be relied on to run tests, so put the test evidence you already have into the prompt. If the command exits non-zero (the other provider's CLI is missing, not signed in, or failed), do not retry and do not start a sub-agent: perform the review yourself in this conversation and tell the user in one line that the cross-vendor review was unavailable. Fix sub-agents dispatched afterwards use the `{author}` custom agent."
+    },
+    {
+      "skill": "kiro-discovery",
+      "find": "**Delegate to sub-agent** (keeps exploration out of main context):",
+      "where": "after",
+      "text": " Spawn every sub-agent in this skill (exploration, technical research, viability check) with the `{investigate}` custom agent."
+    },
+    {
+      "skill": "kiro-spec-requirements",
+      "find": "#### Parallel Research (sub-agent dispatch)\n",
+      "where": "after",
+      "text": "\nSpawn every research sub-agent with the `{investigate}` custom agent.\n"
+    },
+    {
+      "skill": "kiro-spec-design",
+      "find": "#### Parallel Research (sub-agent dispatch)\n",
+      "where": "after",
+      "text": "\nSpawn every research sub-agent with the `{investigate}` custom agent.\n"
+    },
+    {
+      "skill": "kiro-validate-impl",
+      "find": "#### Sub-agent Dispatch (parallel)\n",
+      "where": "after",
+      "text": "\n**Cross-vendor validation (required)**: Run the independent validation dimensions that only need reading (requirements coverage, design alignment, cross-task integration, and any other read-only dimension you choose) on the other provider, in parallel: write one prompt file (in English) per dimension under `.cc-sdd-bootstrap/tmp/` (create it with `mkdir -p`; it is git-ignored and stays inside the project), using a new file name each time so that no stale file from an earlier review is reused, then start all of them at the same time with one shell command that launches each `{delegate}` in the background (`&`) with its own output file, followed by `wait` (at most 4 at once), and read each dimension's report from its output file. Keep running the test suite yourself, in the main context or in a sub-agent that uses the `{review}` custom agent. If a delegated command exits non-zero (the other provider's CLI is missing, not signed in, or failed), do not retry: perform that dimension yourself in this conversation and tell the user in one line that the cross-vendor validation was unavailable for it. Do not start the delegated dimensions as sub-agents.\n"
+    },
+    {
+      "skill": "kiro-validate-gap",
+      "find": "If multi-agent is enabled, spawn sub-agents for each area above.",
+      "where": "after",
+      "text": " Spawn each with the `{investigate}` custom agent."
+    },
+    {
+      "skill": "kiro-validate-design",
+      "find": "If multi-agent is enabled, spawn sub-agents for each area above.",
+      "where": "after",
+      "text": " Spawn each with the `{investigate}` custom agent."
+    },
+    {
+      "skill": "kiro-steering",
+      "find": "If multi-agent is enabled, spawn sub-agents for each area above.",
+      "where": "after",
+      "text": " Spawn each with the `{investigate}` custom agent."
+    },
+    {
+      "skill": "kiro-steering-custom",
+      "find": "If multi-agent is enabled, spawn sub-agents for each area above.",
+      "where": "after",
+      "text": " Spawn each with the `{investigate}` custom agent."
+    },
+    {
+      "skill": "kiro-spec-tasks",
+      "find": "If multi-agent is enabled, spawn sub-agents for each area above.",
+      "where": "after",
+      "text": " Spawn each with the `{investigate}` custom agent."
+    },
+    {
+      "skill": "kiro-spec-tasks",
+      "find": "spawn one fresh review subagent for this step",
+      "where": "after",
+      "text": " (the `{review}` custom agent)"
+    },
+    {
+      "skill": "kiro-spec-quick",
+      "find": "If multi-agent is available, use a fresh sub-agent.",
+      "where": "after",
+      "text": " Use the `{review}` custom agent."
+    },
+    {
+      "skill": "kiro-spec-quick",
+      "find": "Prefer a fresh review sub-agent when multi-agent is available.",
+      "where": "after",
+      "text": " Use the `{review}` custom agent."
+    },
+    {
+      "skill": "kiro-discovery",
+      "find": "## Step 1: Lightweight Scan\n",
+      "where": "before",
+      "text": "**Conductor (required)**: You only conduct this skill. Hand the research and option analysis (reading the codebase, comparing approaches) to the `{investigate}` custom agent, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n\n"
+    },
+    {
+      "skill": "kiro-spec-init",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand creating the spec directory and its initial files to the `{author}` custom agent, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-spec-requirements",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand drafting the requirements document to the `{author}` custom agent, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-spec-design",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand the technical research and drafting the design document to the `{author}` custom agent, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-spec-tasks",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand drafting the task plan to the `{author}` custom agent, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-spec-quick",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand each phase it generates (requirements, design, tasks) to the `{author}` custom agent, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-spec-status",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand reading the spec files and building the status report to the `{investigate}` custom agent, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-steering",
+      "find": "## Scenario Detection\n",
+      "where": "before",
+      "text": "**Conductor (required)**: You only conduct this skill. Hand reading the project and writing the steering documents to the `{author}` custom agent, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n\n"
+    },
+    {
+      "skill": "kiro-steering-custom",
+      "find": "## Workflow\n",
+      "where": "before",
+      "text": "**Conductor (required)**: You only conduct this skill. Hand writing the custom steering document to the `{author}` custom agent, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n\n"
+    },
+    {
+      "skill": "kiro-validate-gap",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand analyzing the gap between requirements and the existing code to the `{investigate}` custom agent, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-validate-design",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand the design review to the other provider: write the review prompt (in English) to a file under `.cc-sdd-bootstrap/tmp/` (create it with `mkdir -p`; it is git-ignored and stays inside the project), using a new file name each time so that no stale file from an earlier review is reused, run `{delegate}`, and use its standard output as the review, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If that command exits non-zero, do the review yourself and tell the user in one line.\n"
+    },
+    {
+      "skill": "kiro-impl",
+      "find": "## Step 1: Gather Context\n",
+      "where": "before",
+      "text": "**Conductor (required)**: You only conduct this skill. Hand the TDD implementation work, even in manual mode (do not implement in your own context) to the `{implement}` custom agent, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n\n"
+    },
+    {
+      "skill": "kiro-validate-impl",
+      "find": "## Execution Steps\n",
+      "where": "after",
+      "text": "\n**Conductor (required)**: You only conduct this skill. Hand running the test suite and the other validation work you do not delegate to the `{review}` custom agent, telling it the path of this SKILL.md, the target, and the paths it needs (not whole files), and use its report. Asking the user questions, approvals, and updating `spec.json` / `tasks.md` stay with you. If the child cannot be started, do the work yourself and tell the user in one line.\n"
+    }
+  ]
+}
