@@ -41,7 +41,8 @@ cc-sdd の使い方は本家のとおりです（Claude は `/kiro-spec-init`、
 ├─ .claude/skills/kiro-*/        [除外] スキル（起動指示を書き換え済み）
 ├─ .claude/agents/cc-sdd-*.md    [除外] 役割別の子（Claude）
 ├─ .agents/skills/kiro-*/        [除外] スキル（Codex）
-├─ .cc-sdd-bootstrap/delegate.mjs [除外] レビューを別の提供元へ任せる実行ファイル
+├─ .cc-sdd-bootstrap/            [除外] delegate.mjs（レビューを別の提供元へ任せる実行ファイル）と、
+│                                       tmp/（指示ファイルなど、子の作業用の置き場）
 ├─ .codex/agents/cc_sdd_*.toml   [除外] 役割別の子（Codex）
 ├─ .codex/config.toml            [除外] Codex の権限設定（通信を許可。既存は上書き）
 └─ .kiro/
@@ -81,6 +82,11 @@ cc-sdd のスキルは、子を「起動せよ」と書くだけで、どのモ�
 - Claude の思考量は `low / medium / high / xhigh / max`、Codex は `low / medium / high / xhigh / max / ultra`。
 - Codex のモデル名は、実行時に `codex debug models` の一覧と照らし、無ければ止まります。
 
+### 子の作業場所
+
+すべての子の定義に、「作業はプロジェクトのディレクトリの中で行う。作業用の一時ファイルは `.cc-sdd-bootstrap/tmp/` に置き、`/tmp` やプロジェクトの外には書かない」という決まりが入ります。
+Codex の子は、何も書かないとホスト全体（`/tmp` など）へ作業用ファイルを作る傾向があるため、定義の中で縛っています（実機で確認済み）。これも文章による決まりで、仕組みとしての強制ではありません。
+
 ### Claude と Codex の違い
 
 | | Claude Code | Codex |
@@ -104,8 +110,7 @@ network_access = true
 - Codex は、**プロジェクトを信頼するまで**、プロジェクトの設定（この設定と `.codex/agents/`）を読み込みません。信頼するのは利用者です（本ツールは承認を書き込みません）。信頼するまでは、通信は許されず、レビューの委任は失敗し、指揮役が自分でレビューします。
 - チームで共有しない設定のため、`.gitignore` で除外します。利用者自身の `.codex/config.toml` は、この導入で置き換わります。残したい設定は、`~/.codex/config.toml` 側に置いてください。
 
-**Codex の注意**: プロジェクト内の `.codex/agents/` は、そのプロジェクトを Codex に**信頼**させた後でないと読み込まれません（信頼していないと「Untrusted project-local configuration is disabled」と出ます）。
-初回に Codex が信頼を尋ねたら許可してください。
+信頼していないと「Untrusted project-local configuration is disabled」と出ます。初回に Codex が信頼を尋ねたら許可してください。
 
 ## 指揮役は指揮に徹する
 
@@ -137,6 +142,23 @@ node .cc-sdd-bootstrap/delegate.mjs --to codex --model gpt-6.2-sol --effort medi
 終了コードは、成功が 0、使えない・失敗が 3 です。標準出力には、相手の**最後の返答だけ**を返します（Codex の経過の出力は数万トークンになるため、返しません）。
 
 指示のファイルは、導入先の `.cc-sdd-bootstrap/tmp/`（git 除外・プロジェクトの中）に、毎回新しい名前で書きます。Codex の標準のサンドボックスは、作業ツリーの外へ書き込めないためです。
+
+## 動作確認の状況
+
+`hello` という小さな仕様を使い、要件から最終検証までを実機で通しました（検証用の作業場所は、導入先の中の別ディレクトリ）。
+
+| 項目 | Claude が指揮役 | Codex が指揮役 |
+|---|---|---|
+| 子が定義どおりのモデルで動く | 確認済み（実装は haiku、指揮は sonnet） | 確認済み（`gpt-6-luna` / `gpt-6.2-sol`） |
+| 仕様の作成・実装・最終検証の通し | 確認済み | 確認済み |
+| 反対側へのレビュー委任 | 確認済み（Codex。差し戻しも確認） | 確認済み（Claude。全件の終了コードが 0） |
+| 最終検証の並列委任 | 確認済み | 確認済み（3 観点） |
+| 相手の CLI が使えないときの代替 | 単体の確認のみ | 未確認 |
+| フックによる強制 | 確認済み | 未確認 |
+
+トークン削減の効果は、定性的な見込みだけで、測っていません。
+
+注意点: `kiro-impl` がコミットするのは、実装したファイルと `tasks.md` だけです。`.kiro/specs/<名前>/` の要件・設計などは、cc-sdd の標準どおり、利用者が別にコミットします。
 
 ## 動作の流れ
 
