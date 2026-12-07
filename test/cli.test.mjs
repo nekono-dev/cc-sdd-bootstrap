@@ -36,7 +36,8 @@ async function newRepo() {
   return dir;
 }
 
-const deps = (runner = fakeRunner) => ({ runner, listModels: async () => ALL_CODEX_MODELS, log: () => {} });
+const REF = 'a'.repeat(40);
+const deps = (runner = fakeRunner) => ({ runner, listModels: async () => ALL_CODEX_MODELS, log: () => {}, selfRef: REF });
 const exists = (dir, rel) => access(path.join(dir, rel)).then(() => true, () => false);
 
 test('導入: 配置・除外・設定が揃い、git status に導入物が出ない', async () => {
@@ -47,11 +48,17 @@ test('導入: 配置・除外・設定が揃い、git status に導入物が出�
   assert.ok(!(await exists(dir, '.codex/agents/spec-reviewer.toml')), '上流の spec-reviewer は配置しない');
   assert.ok(await exists(dir, '.cc-sdd-bootstrap/delegate.mjs'), '委任の実行ファイルを配置する');
   assert.match(await readFile(path.join(dir, '.codex/config.toml'), 'utf8'), /network_access = true/);
-  assert.match(await readFile(path.join(dir, '.gitignore'), 'utf8'), /^\/\.cc-sdd-bootstrap\/$/m);
-  const status = execFileSync('git', ['status', '--short'], { cwd: dir, encoding: 'utf8' }).trim().split('\n').sort();
-  assert.deepEqual(status, ['?? .cc-sdd-bootstrap.json', '?? .gitignore']);
-  const config = JSON.parse(await readFile(path.join(dir, '.cc-sdd-bootstrap.json'), 'utf8'));
-  assert.deepEqual(config, { format: 1, ccSdd: { version: '3.1.0', lang: 'ja' }, agents: ['claude', 'codex'] });
+  assert.match(await readFile(path.join(dir, '.gitignore'), 'utf8'), /^\/\.cc-sdd-bootstrap\/\*$/m);
+  const status = execFileSync('git', ['status', '--short', '-uall'], { cwd: dir, encoding: 'utf8' }).trim().split('\n').sort();
+  assert.deepEqual(status, ['?? .cc-sdd-bootstrap/install.mjs', '?? .cc-sdd-bootstrap/settings.json', '?? .claude/settings.json', '?? .codex/hooks.json', '?? .gitignore']);
+  const config = JSON.parse(await readFile(path.join(dir, '.cc-sdd-bootstrap/settings.json'), 'utf8'));
+  assert.deepEqual(config, {
+    format: 1,
+    ccSdd: { version: '3.1.0', lang: 'ja' },
+    agents: ['claude', 'codex'],
+    bootstrap: { source: 'github:nekono-dev/cc-sdd-bootstrap', ref: REF },
+  });
+  assert.ok(await exists(dir, '.cc-sdd-bootstrap/installed.json'), '導入済みの印を書く');
 });
 
 test('既存の CLAUDE.md・AGENTS.md は無条件で置き換えられ、除外される', async () => {
@@ -80,7 +87,7 @@ test('--agents claude: Codex 側は作られない。2 回目の実行で設定�
   await run(['--dir', dir, '--agents', 'claude', '--lang', 'en'], deps());
   assert.ok(!(await exists(dir, 'AGENTS.md')) && !(await exists(dir, '.agents')));
   await run(['--dir', dir], deps());
-  const config = JSON.parse(await readFile(path.join(dir, '.cc-sdd-bootstrap.json'), 'utf8'));
+  const config = JSON.parse(await readFile(path.join(dir, '.cc-sdd-bootstrap/settings.json'), 'utf8'));
   assert.deepEqual(config.agents, ['claude']);
   assert.equal(config.ccSdd.lang, 'en');
 });
@@ -128,4 +135,36 @@ test('parseArgs: 未知のオプションと値の欠落', () => {
   assert.throws(() => parseArgs(['--nope']), UsageError);
   assert.throws(() => parseArgs(['--lang']), UsageError);
   assert.deepEqual(parseArgs(['--agents', 'claude, codex']).agents, ['claude', 'codex']);
+});
+
+test('旧い置き場の設定（ルートの .cc-sdd-bootstrap.json）は読み替えて、削除する', async () => {
+  const dir = await newRepo();
+  await writeFile(path.join(dir, '.cc-sdd-bootstrap.json'), JSON.stringify({ format: 1, agents: ['claude'] }));
+  await run(['--dir', dir], deps());
+  assert.ok(!(await exists(dir, '.cc-sdd-bootstrap.json')));
+  assert.deepEqual(JSON.parse(await readFile(path.join(dir, '.cc-sdd-bootstrap/settings.json'), 'utf8')).agents, ['claude']);
+});
+
+test('フック: 既存のフックを残し、SessionStart の先頭へ 1 件だけ入れる。再実行しても増えない', async () => {
+  const dir = await newRepo();
+  const mine = { hooks: [{ type: 'command', command: 'echo mine' }] };
+  await put(dir, '.claude/settings.json', JSON.stringify({ permissions: { allow: ['Bash(ls)'] }, hooks: { SessionStart: [mine], PreToolUse: [{ matcher: 'Bash', hooks: [] }] } }));
+  await run(['--dir', dir], deps());
+  await run(['--dir', dir], deps());
+  const claude = JSON.parse(await readFile(path.join(dir, '.claude/settings.json'), 'utf8'));
+  assert.deepEqual(claude.permissions, { allow: ['Bash(ls)'] });
+  assert.equal(claude.hooks.PreToolUse.length, 1);
+  assert.equal(claude.hooks.SessionStart.length, 2);
+  assert.match(claude.hooks.SessionStart[0].hooks[0].command, /\.cc-sdd-bootstrap\/install\.mjs" session-start --tool claude/);
+  assert.deepEqual(claude.hooks.SessionStart[1], mine);
+  const codex = JSON.parse(await readFile(path.join(dir, '.codex/hooks.json'), 'utf8'));
+  assert.equal(codex.hooks.SessionStart.length, 1);
+});
+
+test('フック: 既存の設定が壊れていれば、何も書かずに止まる', async () => {
+  const dir = await newRepo();
+  await put(dir, '.claude/settings.json', '{ 壊れた');
+  await assert.rejects(run(['--dir', dir], deps()), /JSON として読めません/);
+  assert.ok(!(await exists(dir, '.cc-sdd-bootstrap/delegate.mjs')));
+  assert.equal(await readFile(path.join(dir, '.claude/settings.json'), 'utf8'), '{ 壊れた');
 });
