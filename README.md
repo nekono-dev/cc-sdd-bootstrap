@@ -82,6 +82,10 @@ cc-sdd のスキルは、子を「起動せよ」と書くだけで、どのモ�
 - Claude の思考量は `low / medium / high / xhigh / max`、Codex は `low / medium / high / xhigh / max / ultra`。
 - Codex のモデル名は、実行時に `codex debug models` の一覧と照らし、無ければ止まります。
 
+### 子の指示文の言語
+
+子の定義（`cc-sdd-*.md` / `cc_sdd_*.toml`）の説明と指示文は英語です。cc-sdd の `CLAUDE.md` / `AGENTS.md` にある「Think in English, generate responses in Japanese.」に合わせ、子の内部の思考は英語、利用者向けの出力の言語は文書の指定に従います。
+
 ### 子の作業場所
 
 すべての子の定義に、「作業はプロジェクトのディレクトリの中で行う。作業用の一時ファイルは `.cc-sdd-bootstrap/tmp/` に置き、`/tmp` やプロジェクトの外には書かない」という決まりが入ります。

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "cc-sdd を、導入物の git 除外と役割別のサブエージェントモデル指定つきで導入する",
   "type": "module",
-  "license": "MIT",
+  "license": "Unlicense",
   "bin": {
     "cc-sdd-bootstrap": "bin/cc-sdd-bootstrap.mjs"
   },
